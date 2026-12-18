@@ -3,6 +3,8 @@ const express = require('express');
 const cors    = require('cors');
 const path    = require('path');
 
+const { initDB } = require('./db/database');
+
 const app  = express();
 const PORT = process.env.PORT || 3001;
 const fs = require('fs');
@@ -46,9 +48,16 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: err.message || 'Internal server error' });
 });
 
-// ─── Start ────────────────────────────────────────────────────────────────────
-app.listen(PORT, () => {
-  console.log(`✅ Shree Shyam Rasoi running on http://localhost:${PORT}`);
-  if (isProd) console.log(`   Open this URL in your browser to use the app.`);
-  else console.log(`   Dev mode — frontend served by Vite on port 5173`);
-});
+// ─── Init DB then Start ───────────────────────────────────────────────────────
+initDB()
+  .then(() => {
+    app.listen(PORT, () => {
+      console.log(`✅ Shree Shyam Rasoi running on http://localhost:${PORT}`);
+      if (isProd) console.log(`   Open this URL in your browser to use the app.`);
+      else console.log(`   Dev mode — frontend served by Vite on port 5173`);
+    });
+  })
+  .catch((err) => {
+    console.error('❌ Failed to initialize database:', err.message);
+    process.exit(1);
+  });

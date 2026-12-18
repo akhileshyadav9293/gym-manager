@@ -1,13 +1,13 @@
 const express = require('express');
 const router  = express.Router();
-const db      = require('../db/database');
+const { db, toObj, toArr } = require('../db/database');
 
 const newId = () => Date.now().toString() + Math.random().toString(36).slice(2, 6);
 
 // ─── GET /api/customers/stats ─────────────────────────────────────────────────
-router.get('/stats', (req, res) => {
+router.get('/stats', async (req, res) => {
   try {
-    const all    = db.prepare('SELECT * FROM customers').all();
+    const all    = toArr((await db.execute('SELECT * FROM customers')).rows);
     const active = all.filter(c => c.status === 'active');
     const paused = all.filter(c => c.status === 'paused');
     const totalRevenue = active.reduce((s, c) => s + (Number(c.monthlyPrice) || 0), 0);
@@ -19,7 +19,7 @@ router.get('/stats', (req, res) => {
 });
 
 // ─── GET /api/customers ───────────────────────────────────────────────────────
-router.get('/', (req, res) => {
+router.get('/', async (req, res) => {
   try {
     const {
       search = '', status = 'all', plan = 'all', serviceType = 'all',
@@ -27,7 +27,7 @@ router.get('/', (req, res) => {
       page = '1', pageSize = '20',
     } = req.query;
 
-    let data = db.prepare('SELECT * FROM customers').all();
+    let data = toArr((await db.execute('SELECT * FROM customers')).rows);
 
     // Filter
     if (search.trim()) {
@@ -65,16 +65,17 @@ router.get('/', (req, res) => {
 });
 
 // ─── GET /api/customers/:id ───────────────────────────────────────────────────
-router.get('/:id', (req, res) => {
+router.get('/:id', async (req, res) => {
   try {
-    const c = db.prepare('SELECT * FROM customers WHERE id = ?').get(req.params.id);
+    const result = await db.execute({ sql: 'SELECT * FROM customers WHERE id = ?', args: [req.params.id] });
+    const c = toObj(result.rows[0]);
     if (!c) return res.status(404).json({ error: 'Customer not found' });
     res.json(c);
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 // ─── POST /api/customers ──────────────────────────────────────────────────────
-router.post('/', (req, res) => {
+router.post('/', async (req, res) => {
   try {
     const now = new Date().toISOString();
     const customer = {
@@ -95,57 +96,71 @@ router.post('/', (req, res) => {
       createdAt: now,
       updatedAt: now,
     };
-    db.prepare(`
-      INSERT INTO customers
-        (id, name, phone, address, plan, serviceType, tiffinRate, monthlyAmount,
-         monthlyPrice, discount, advance, skippedDays, adjustmentAmount, status, createdAt, updatedAt)
-      VALUES
-        (@id, @name, @phone, @address, @plan, @serviceType, @tiffinRate, @monthlyAmount,
-         @monthlyPrice, @discount, @advance, @skippedDays, @adjustmentAmount, @status, @createdAt, @updatedAt)
-    `).run(customer);
+    await db.execute({
+      sql: `INSERT INTO customers
+              (id, name, phone, address, plan, serviceType, tiffinRate, monthlyAmount,
+               monthlyPrice, discount, advance, skippedDays, adjustmentAmount, status, createdAt, updatedAt)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        customer.id, customer.name, customer.phone, customer.address, customer.plan,
+        customer.serviceType, customer.tiffinRate, customer.monthlyAmount,
+        customer.monthlyPrice, customer.discount, customer.advance,
+        customer.skippedDays, customer.adjustmentAmount, customer.status,
+        customer.createdAt, customer.updatedAt,
+      ],
+    });
     res.status(201).json(customer);
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 // ─── PUT /api/customers/:id ───────────────────────────────────────────────────
-router.put('/:id', (req, res) => {
+router.put('/:id', async (req, res) => {
   try {
-    const existing = db.prepare('SELECT * FROM customers WHERE id = ?').get(req.params.id);
+    const result = await db.execute({ sql: 'SELECT * FROM customers WHERE id = ?', args: [req.params.id] });
+    const existing = toObj(result.rows[0]);
     if (!existing) return res.status(404).json({ error: 'Customer not found' });
     const updated = { ...existing, ...req.body, id: req.params.id, updatedAt: new Date().toISOString() };
-    db.prepare(`
-      UPDATE customers SET
-        name=@name, phone=@phone, address=@address, plan=@plan, serviceType=@serviceType,
-        tiffinRate=@tiffinRate, monthlyAmount=@monthlyAmount, monthlyPrice=@monthlyPrice,
-        discount=@discount, advance=@advance, skippedDays=@skippedDays,
-        adjustmentAmount=@adjustmentAmount, status=@status, updatedAt=@updatedAt
-      WHERE id=@id
-    `).run(updated);
+    await db.execute({
+      sql: `UPDATE customers SET
+              name=?, phone=?, address=?, plan=?, serviceType=?,
+              tiffinRate=?, monthlyAmount=?, monthlyPrice=?,
+              discount=?, advance=?, skippedDays=?,
+              adjustmentAmount=?, status=?, updatedAt=?
+            WHERE id=?`,
+      args: [
+        updated.name, updated.phone, updated.address, updated.plan, updated.serviceType,
+        updated.tiffinRate, updated.monthlyAmount, updated.monthlyPrice,
+        updated.discount, updated.advance, updated.skippedDays,
+        updated.adjustmentAmount, updated.status, updated.updatedAt,
+        req.params.id,
+      ],
+    });
     res.json(updated);
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 // ─── PATCH /api/customers/:id/toggle-status ───────────────────────────────────
-router.patch('/:id/toggle-status', (req, res) => {
+router.patch('/:id/toggle-status', async (req, res) => {
   try {
-    const c = db.prepare('SELECT * FROM customers WHERE id = ?').get(req.params.id);
+    const result = await db.execute({ sql: 'SELECT * FROM customers WHERE id = ?', args: [req.params.id] });
+    const c = toObj(result.rows[0]);
     if (!c) return res.status(404).json({ error: 'Customer not found' });
     const newStatus = c.status === 'paused' ? 'active' : 'paused';
     const updatedAt = new Date().toISOString();
-    db.prepare('UPDATE customers SET status=?, updatedAt=? WHERE id=?').run(newStatus, updatedAt, req.params.id);
+    await db.execute({ sql: 'UPDATE customers SET status=?, updatedAt=? WHERE id=?', args: [newStatus, updatedAt, req.params.id] });
     res.json({ ...c, status: newStatus, updatedAt });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 // ─── DELETE /api/customers/:id ────────────────────────────────────────────────
-router.delete('/:id', (req, res) => {
+router.delete('/:id', async (req, res) => {
   try {
-    const c = db.prepare('SELECT id FROM customers WHERE id = ?').get(req.params.id);
-    if (!c) return res.status(404).json({ error: 'Customer not found' });
+    const result = await db.execute({ sql: 'SELECT id FROM customers WHERE id = ?', args: [req.params.id] });
+    if (!result.rows[0]) return res.status(404).json({ error: 'Customer not found' });
     // Delete related data first
-    db.prepare('DELETE FROM deliveries WHERE customerId = ?').run(req.params.id);
-    db.prepare('DELETE FROM payments WHERE customerId = ?').run(req.params.id);
-    db.prepare('DELETE FROM customers WHERE id = ?').run(req.params.id);
+    await db.execute({ sql: 'DELETE FROM deliveries WHERE customerId = ?', args: [req.params.id] });
+    await db.execute({ sql: 'DELETE FROM payments WHERE customerId = ?', args: [req.params.id] });
+    await db.execute({ sql: 'DELETE FROM customers WHERE id = ?', args: [req.params.id] });
     res.json({ success: true });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
