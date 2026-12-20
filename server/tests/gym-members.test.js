@@ -166,6 +166,7 @@ test('member registration, filtering, profile, renewal, status, attendance, and 
   });
   assert.equal(dashboard.json.recentVisits[0].memberCode, created.json.memberCode);
   assert.equal((await request('/dashboard?date=not-a-date')).status, 400);
+  assert.equal((await request('/dashboard?date=2026-02-31')).status, 400);
 
   const expired = await request('/members', 'POST', {
     name: 'Expired Member',
