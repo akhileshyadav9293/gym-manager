@@ -61,12 +61,41 @@ export const apiRenewGymMember = (id, data) =>
   post(`/gym/members/${encodeURIComponent(id)}/renew`, data);
 export const apiGetAttendance = (date) =>
   get(`/gym/attendance?date=${encodeURIComponent(date)}`);
-export const apiCheckInMember = (memberId, date) =>
-  post('/gym/attendance', { memberId, date });
-export const apiCheckOutMember = (id) =>
-  patch(`/gym/attendance/${encodeURIComponent(id)}/checkout`, {});
-export const apiScanMemberQr = (qrToken, date) =>
-  post('/gym/attendance/scan', { qrToken, date });
+export const apiGetAttendanceStats = (date) =>
+  get(`/gym/attendance/stats?date=${encodeURIComponent(date)}`);
+export const apiGetTodayAttendance = (params) =>
+  get(`/gym/attendance/today?${new URLSearchParams(params)}`);
+export const apiGetAttendanceHistory = (params) =>
+  get(`/gym/attendance/history?${new URLSearchParams(params)}`);
+export const apiGetAttendanceReports = (params) =>
+  get(`/gym/attendance/reports?${new URLSearchParams(params)}`);
+export const apiGetMemberAttendance = (memberId, params = {}) =>
+  get(`/gym/attendance/member/${encodeURIComponent(memberId)}?${new URLSearchParams(params)}`);
+export const apiCheckInMember = (memberId) =>
+  post('/gym/attendance/check-in', { memberId });
+export const apiCheckOutMember = (attendanceId) =>
+  post('/gym/attendance/check-out', { attendanceId });
+export const apiScanMemberQr = (qrToken) =>
+  post('/gym/attendance/qr/scan', { qrToken });
+export const apiGenerateMemberQr = (memberId) =>
+  post('/gym/attendance/qr/generate', { memberId });
+export async function apiDownloadAttendanceCsv(params) {
+  const query = new URLSearchParams(params);
+  const response = await fetch(`${BASE}/gym/attendance/history/export?${query}`);
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({ error: response.statusText }));
+    throw new Error(error.error || `HTTP ${response.status}`);
+  }
+  const blob = await response.blob();
+  const downloadUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = downloadUrl;
+  link.download = response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] || 'attendance.csv';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+}
 
 // ─── Customers ────────────────────────────────────────────────────────────────
 

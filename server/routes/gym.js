@@ -75,47 +75,6 @@ function isScheduledOnDate(schedule, date) {
   return new RegExp(`\\b(?:${aliases})\\b`, 'i').test(String(schedule || ''));
 }
 
-async function checkIn(memberId, date) {
-  const memberResult = await db.execute({
-    sql: 'SELECT id, name, status, startDate, endDate, deletedAt FROM gym_members WHERE id = ? AND deletedAt IS NULL',
-    args: [memberId],
-  });
-  const member = toArr(memberResult.rows)[0];
-  if (!member) return { error: 'Member not found', status: 404 };
-  const membershipStatus = getMembershipStatus(member, date);
-  if (membershipStatus !== 'active') {
-    const message = membershipStatus === 'suspended'
-      ? 'This member is suspended'
-      : membershipStatus === 'pending'
-        ? `Membership starts on ${member.startDate || 'a future date'}`
-        : `Membership expired on ${member.endDate || 'an earlier date'}`;
-    return { error: message, status: 409 };
-  }
-  if (member.startDate && member.startDate > date) {
-    return { error: `Membership starts on ${member.startDate}`, status: 409 };
-  }
-  if (member.endDate && member.endDate < date) {
-    return { error: `Membership expired on ${member.endDate}`, status: 409 };
-  }
-
-  const id = randomUUID();
-  const inserted = await db.execute({
-    sql: `INSERT INTO gym_attendance (id, memberId, date, checkIn, status)
-          VALUES (?, ?, ?, ?, 'present')
-          ON CONFLICT(memberId, date) DO NOTHING`,
-    args: [id, memberId, date, now()],
-  });
-  const attendanceResult = await db.execute({
-    sql: 'SELECT * FROM gym_attendance WHERE memberId = ? AND date = ?',
-    args: [memberId, date],
-  });
-  return {
-    attendance: toArr(attendanceResult.rows)[0],
-    member,
-    alreadyPresent: inserted.rowsAffected === 0,
-  };
-}
-
 router.get('/dashboard', async (req, res) => {
   const date = String(req.query.date || new Date().toISOString().slice(0, 10));
   if (!validDate(date)) {
@@ -199,79 +158,7 @@ router.get('/dashboard', async (req, res) => {
   }
 });
 
-router.get('/attendance', async (req, res) => {
-  const date = String(req.query.date || '');
-  if (!validDate(date)) {
-    return res.status(400).json({ error: 'A date in YYYY-MM-DD format is required' });
-  }
-
-  try {
-    const result = await db.execute({
-      sql: 'SELECT * FROM gym_attendance WHERE date = ? ORDER BY checkIn DESC',
-      args: [date],
-    });
-    res.json(toArr(result.rows));
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-router.post('/attendance/scan', async (req, res) => {
-  const { qrToken, date } = req.body;
-  if (!qrToken || !validDate(date)) {
-    return res.status(400).json({ error: 'A member QR code and attendance date are required' });
-  }
-
-  try {
-    const result = await db.execute({
-      sql: 'SELECT id FROM gym_members WHERE qrToken = ?',
-      args: [qrToken],
-    });
-    const member = toArr(result.rows)[0];
-    if (!member) return res.status(404).json({ error: 'Member QR code not recognized' });
-
-    const checkInResult = await checkIn(member.id, date);
-    if (checkInResult.error) return res.status(checkInResult.status).json({ error: checkInResult.error });
-    res.status(checkInResult.alreadyPresent ? 200 : 201).json(checkInResult);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-router.post('/attendance', async (req, res) => {
-  const { memberId, date } = req.body;
-  if (!memberId || !validDate(date)) {
-    return res.status(400).json({ error: 'Member and attendance date are required' });
-  }
-
-  try {
-    const result = await checkIn(memberId, date);
-    if (result.error) return res.status(result.status).json({ error: result.error });
-    res.status(201).json(result.attendance);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-router.patch('/attendance/:id/checkout', async (req, res) => {
-  try {
-    await db.execute({
-      sql: `UPDATE gym_attendance
-            SET checkOut = CASE WHEN checkOut = '' THEN ? ELSE checkOut END
-            WHERE id = ?`,
-      args: [now(), req.params.id],
-    });
-    const result = await db.execute({
-      sql: 'SELECT * FROM gym_attendance WHERE id = ?',
-      args: [req.params.id],
-    });
-    if (!result.rows[0]) return res.status(404).json({ error: 'Attendance record not found' });
-    res.json(toArr(result.rows)[0]);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
+router.use('/attendance', require('./gymAttendance'));
 router.use('/members', require('./gymMembers'));
 
 router.get('/:resource', async (req, res) => {
@@ -280,7 +167,11 @@ router.get('/:resource', async (req, res) => {
 
   try {
     const result = await db.execute(`SELECT * FROM ${resource.table} ORDER BY createdAt DESC`);
-    res.json(toArr(result.rows));
+    const records = toArr(result.rows);
+    if (resource.table === 'gym_members') {
+      for (const record of records) delete record.qrToken;
+    }
+    res.json(records);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

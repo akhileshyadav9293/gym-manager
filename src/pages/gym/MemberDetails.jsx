@@ -6,11 +6,13 @@ import {
   CreditCard,
   Edit3,
   History,
+  QrCode,
   UserRound,
   Wallet,
 } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
-import { apiGetGymMember } from '../../lib/api';
+import { QRCodeSVG } from 'qrcode.react';
+import { apiGenerateMemberQr, apiGetGymMember } from '../../lib/api';
 
 const money = amount => `₹${Number(amount || 0).toLocaleString('en-IN')}`;
 const displayDate = value => value ? new Date(`${String(value).slice(0, 10)}T00:00:00`).toLocaleDateString() : '—';
@@ -43,6 +45,9 @@ export default function MemberDetails() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [qrToken, setQrToken] = useState('');
+  const [qrLoading, setQrLoading] = useState(false);
+  const [qrError, setQrError] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -61,6 +66,18 @@ export default function MemberDetails() {
   if (!data) return null;
 
   const { member, memberships, payments, attendance, audit } = data;
+  const generateQrCode = async () => {
+    setQrLoading(true);
+    setQrError('');
+    try {
+      const result = await apiGenerateMemberQr(member.id);
+      setQrToken(result.qrToken);
+    } catch (err) {
+      setQrError(err.message || 'Could not generate a member QR code.');
+    } finally {
+      setQrLoading(false);
+    }
+  };
   const remainingDays = member.endDate
     ? Math.max(0, Math.ceil((new Date(`${member.endDate}T00:00:00`).getTime() - new Date(new Date().toDateString()).getTime()) / 86400000))
     : null;
@@ -108,6 +125,27 @@ export default function MemberDetails() {
           </div>
         </SectionCard>
       </div>
+
+      <SectionCard title="Member QR check-in" icon={QrCode}>
+        <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
+          {qrToken ? (
+            <div className="rounded-xl border border-gray-100 bg-white p-3 dark:border-gray-700">
+              <QRCodeSVG value={qrToken} size={160} level="M" includeMargin aria-label={`QR check-in code for ${member.name}`} />
+            </div>
+          ) : (
+            <div className="flex h-44 w-44 items-center justify-center rounded-xl bg-gray-50 text-gray-400 dark:bg-gray-700/50">
+              <QrCode className="h-10 w-10" />
+            </div>
+          )}
+          <div className="max-w-lg">
+            <p className="text-sm text-gray-600 dark:text-gray-300">This QR code contains a random revocable token, not member contact details. Regenerating it invalidates the previous code.</p>
+            {qrError && <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-300">{qrError}</p>}
+            <button type="button" disabled={qrLoading} onClick={generateQrCode} className="mt-4 rounded-xl bg-primary-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-primary-700 disabled:opacity-50">
+              {qrLoading ? 'Generating…' : qrToken ? 'Refresh QR code' : 'Generate QR code'}
+            </button>
+          </div>
+        </div>
+      </SectionCard>
 
       <SectionCard title="Membership history and renewals" icon={History}>
         {memberships.length ? <div className="overflow-x-auto"><table className="w-full min-w-[600px] text-left text-sm"><thead className="text-xs uppercase text-gray-500"><tr><th className="pb-3 pr-4">Plan</th><th className="pb-3 pr-4">Start</th><th className="pb-3 pr-4">Expiry</th><th className="pb-3 pr-4">Price</th><th className="pb-3">Status</th></tr></thead><tbody className="divide-y divide-gray-100 dark:divide-gray-700">{memberships.map(item => <tr key={item.id}><td className="py-3 pr-4 font-medium text-gray-800 dark:text-gray-200">{item.membershipPlanName || 'Membership'}</td><td className="py-3 pr-4">{displayDate(item.startDate)}</td><td className="py-3 pr-4">{displayDate(item.endDate)}</td><td className="py-3 pr-4">{money(item.amount)}</td><td className="py-3 capitalize">{item.status}</td></tr>)}</tbody></table></div> : <EmptyRows>No membership history recorded.</EmptyRows>}

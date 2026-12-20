@@ -7,7 +7,7 @@
 3. In the first terminal, start the API with `npm run server`.
 4. In another terminal at the project root, run `npm run dev` and open the URL Vite prints (usually `http://localhost:5173`).
 
-The app manages members, membership plans, QR check-ins, trainers, group classes, equipment, payments, and expenses. A member's QR card is available from the Members page; staff scan it on the Attendance page. Camera access requires localhost or HTTPS.
+The app manages members, membership plans, QR check-ins, trainers, group classes, equipment, payments, and expenses. Generate a member QR card from the member profile and scan it on the Attendance page. Scanning toggles check-in/check-out after validating the member token and membership. Camera access requires localhost or HTTPS.
 
 ## Gym dashboard
 
@@ -31,7 +31,21 @@ The member API is mounted under `/api/gym/members`:
 
 Run the isolated member API workflow test with `npm run test:members`.
 
-This repository uses a shared-PIN, single-organization Express/SQLite architecture. It does not provide JWT authentication, organization isolation, RBAC, Swagger, or authorized discount controls; this module does not claim or implement those SaaS security features. Member profile images currently accept secure HTTPS image URLs, not uploaded files.
+## Attendance management
+
+The Attendance page uses server timestamps for manual and QR check-in/check-out. Checkout stores the visit duration; an active-visit unique index prevents concurrent duplicate check-ins. Attendance history supports date ranges, member/status/method filters, server-side pagination, sorting, reporting, and CSV export. QR tokens are random, revocable, not returned in member list/profile APIs, and QR operations are rate-limited per client IP.
+
+The API is mounted at `/api/gym/attendance`:
+
+- `GET /stats` and `GET /today` return database-backed daily statistics and paginated visits.
+- `GET /history`, `GET /history/export`, and `GET /member/:memberId` provide filtered history, CSV export, and member history.
+- `GET /reports` returns daily totals, averages, frequent and low-attendance members, recent inactivity, and peak hours.
+- `POST /check-in` and `POST /check-out` record manual attendance.
+- `POST /qr/generate` rotates a member QR token; `/qr/check-in`, `/qr/check-out`, and `/qr/scan` handle QR visits.
+
+Attendance schema upgrades run additively during `initDB()`. Existing visit timestamps are preserved; older open records are normalized so only the most recent open visit per member remains active. Run `npm run test:members` for the isolated member and attendance API workflows.
+
+This repository uses a shared-PIN, single-organization Express/SQLite architecture. It does not provide JWT authentication, organization isolation, RBAC, or Swagger; these SaaS security and documentation features cannot be claimed here. The QR rate limiter is process-local and does not replace authenticated staff authorization. Member profile images currently accept secure HTTPS image URLs, not uploaded files.
 
 The backend reads `server/.env`. Without Turso credentials, it uses the local SQLite database configured by `DB_PATH` and creates it automatically. To use Turso, set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` in `server/.env`.
 

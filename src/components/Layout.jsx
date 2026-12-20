@@ -129,6 +129,8 @@ export default function Layout() {
     ? ['Dashboard']
     : breadcrumbSegments.map((segment, index) => {
       if (breadcrumbSegments[0] === 'members' && index === 1 && segment !== 'new') return 'Member profile';
+      if (breadcrumbSegments[0] === 'attendance' && segment === 'history') return 'Attendance history';
+      if (breadcrumbSegments[0] === 'attendance' && segment === 'reports') return 'Attendance reports';
       return routeLabels[segment] || segment;
     });
 

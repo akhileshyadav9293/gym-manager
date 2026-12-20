@@ -9,6 +9,8 @@ import GymDashboard from './pages/gym/GymDashboard';
 import MemberDetails from './pages/gym/MemberDetails';
 import MemberForm from './pages/gym/MemberForm';
 import MemberRenewal from './pages/gym/MemberRenewal';
+import AttendanceHistory from './pages/gym/AttendanceHistory';
+import AttendanceReports from './pages/gym/AttendanceReports';
 import Members from './pages/gym/Members';
 import Payments from './pages/gym/Payments';
 import Reports from './pages/gym/Reports';
@@ -53,6 +55,8 @@ function App() {
           <Route path="members/:id/renew" element={<MemberRenewal />} />
           <Route path="members/:id" element={<MemberDetails />} />
           <Route path="attendance" element={<Attendance />} />
+          <Route path="attendance/history" element={<AttendanceHistory />} />
+          <Route path="attendance/reports" element={<AttendanceReports />} />
           <Route path="plans" element={<ResourceManager resource="plans" />} />
           <Route path="trainers" element={<ResourceManager resource="trainers" />} />
           <Route path="classes" element={<ResourceManager resource="classes" />} />

@@ -139,13 +139,17 @@ async function initDB() {
       updatedAt    TEXT
     )`,
     `CREATE TABLE IF NOT EXISTS gym_attendance (
-      id       TEXT PRIMARY KEY,
-      memberId TEXT NOT NULL,
-      date     TEXT NOT NULL,
-      checkIn  TEXT NOT NULL,
-      checkOut TEXT DEFAULT '',
-      status   TEXT DEFAULT 'present',
-      UNIQUE(memberId, date)
+      id               TEXT PRIMARY KEY,
+      memberId         TEXT NOT NULL,
+      date             TEXT NOT NULL,
+      checkIn          TEXT NOT NULL,
+      checkOut         TEXT,
+      durationMinutes  INTEGER,
+      attendanceMethod TEXT NOT NULL DEFAULT 'manual',
+      status           TEXT NOT NULL DEFAULT 'checked_in',
+      createdAt        TEXT NOT NULL,
+      updatedAt        TEXT NOT NULL,
+      FOREIGN KEY (memberId) REFERENCES gym_members(id)
     )`,
     `CREATE TABLE IF NOT EXISTS gym_member_subscriptions (
       id                 TEXT PRIMARY KEY,
@@ -174,13 +178,93 @@ async function initDB() {
     `INSERT OR IGNORE INTO settings (key, value) VALUES ('app_pin', '')`,
     `INSERT OR IGNORE INTO settings (key, value) VALUES ('app_username', '')`,
     `INSERT OR IGNORE INTO settings (key, value) VALUES ('fast2sms_api_key', '')`,
-    `CREATE INDEX IF NOT EXISTS gym_attendance_date_idx ON gym_attendance(date)`,
     `CREATE INDEX IF NOT EXISTS gym_members_status_idx ON gym_members(status)`,
   ];
 
   for (const sql of statements) {
     await db.execute(sql);
   }
+
+  const attendanceColumnsResult = await db.execute('PRAGMA table_info(gym_attendance)');
+  const attendanceColumns = new Set(attendanceColumnsResult.rows.map(column => column.name));
+  const attendanceSchemaResult = await db.execute(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'gym_attendance'",
+  );
+  const attendanceSchema = String(attendanceSchemaResult.rows[0]?.sql || '');
+  const hasLegacyUniqueConstraint = /UNIQUE\s*\(\s*"?memberId"?\s*,\s*"?date"?\s*\)/i.test(attendanceSchema);
+  const hasAttendanceColumns = [
+    'durationMinutes',
+    'attendanceMethod',
+    'createdAt',
+    'updatedAt',
+  ].every(column => attendanceColumns.has(column));
+
+  if (hasLegacyUniqueConstraint || !hasAttendanceColumns) {
+    const checkoutExpression = attendanceColumns.has('checkOut')
+      ? "NULLIF(checkOut, '')"
+      : 'NULL';
+    const checkinExpression = attendanceColumns.has('checkIn') ? 'checkIn' : 'checkInAt';
+    const methodExpression = attendanceColumns.has('attendanceMethod')
+      ? "COALESCE(NULLIF(attendanceMethod, ''), 'manual')"
+      : "'manual'";
+    const durationExpression = attendanceColumns.has('durationMinutes')
+      ? 'durationMinutes'
+      : `CASE WHEN ${checkoutExpression} IS NULL THEN NULL
+          ELSE MAX(0, CAST((julianday(${checkoutExpression}) - julianday(${checkinExpression})) * 1440 AS INTEGER))
+        END`;
+    const createdExpression = attendanceColumns.has('createdAt') ? "COALESCE(NULLIF(createdAt, ''), checkIn)" : 'checkIn';
+    const updatedExpression = attendanceColumns.has('updatedAt')
+      ? `COALESCE(NULLIF(updatedAt, ''), ${checkoutExpression}, checkIn)`
+      : `COALESCE(${checkoutExpression}, checkIn)`;
+    await db.batch([
+      { sql: 'DROP TABLE IF EXISTS gym_attendance_migrating' },
+      {
+        sql: `CREATE TABLE gym_attendance_migrating (
+          id               TEXT PRIMARY KEY,
+          memberId         TEXT NOT NULL,
+          date             TEXT NOT NULL,
+          checkIn          TEXT NOT NULL,
+          checkOut         TEXT,
+          durationMinutes  INTEGER,
+          attendanceMethod TEXT NOT NULL DEFAULT 'manual',
+          status           TEXT NOT NULL DEFAULT 'checked_in',
+          createdAt        TEXT NOT NULL,
+          updatedAt        TEXT NOT NULL,
+          FOREIGN KEY (memberId) REFERENCES gym_members(id)
+        )`,
+      },
+      {
+        sql: `INSERT INTO gym_attendance_migrating
+          (id, memberId, date, checkIn, checkOut, durationMinutes, attendanceMethod, status, createdAt, updatedAt)
+          SELECT id, memberId, date, ${checkinExpression}, ${checkoutExpression}, ${durationExpression},
+            ${methodExpression},
+            CASE WHEN ${checkoutExpression} IS NULL THEN 'checked_in' ELSE 'checked_out' END,
+            ${createdExpression}, ${updatedExpression}
+          FROM gym_attendance`,
+      },
+      { sql: 'DROP TABLE gym_attendance' },
+      { sql: 'ALTER TABLE gym_attendance_migrating RENAME TO gym_attendance' },
+    ], 'write');
+  }
+  await db.execute(`
+    UPDATE gym_attendance
+    SET status = 'checked_out'
+    WHERE status = 'checked_in' AND checkOut IS NULL
+      AND EXISTS (
+        SELECT 1 FROM gym_attendance AS newer
+        WHERE newer.memberId = gym_attendance.memberId
+          AND newer.status = 'checked_in' AND newer.checkOut IS NULL
+          AND (newer.checkIn > gym_attendance.checkIn
+            OR (newer.checkIn = gym_attendance.checkIn AND newer.id > gym_attendance.id))
+      )
+  `);
+  await db.execute('CREATE INDEX IF NOT EXISTS gym_attendance_date_idx ON gym_attendance(date, checkIn DESC)');
+  await db.execute('CREATE INDEX IF NOT EXISTS gym_attendance_member_history_idx ON gym_attendance(memberId, date DESC, checkIn DESC)');
+  await db.execute(`
+    CREATE UNIQUE INDEX IF NOT EXISTS gym_attendance_one_active_idx
+    ON gym_attendance(memberId)
+    WHERE status = 'checked_in' AND checkOut IS NULL
+  `);
 
   const memberColumns = await db.execute('PRAGMA table_info(gym_members)');
   const existingMemberColumns = new Set(memberColumns.rows.map(column => column.name));

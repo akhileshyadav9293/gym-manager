@@ -83,7 +83,10 @@ async function findMember(id) {
 }
 
 function withEffectiveStatus(member) {
-  return { ...member, status: getMembershipStatus(member) };
+  if (!member) return member;
+  const publicMember = { ...member };
+  delete publicMember.qrToken;
+  return { ...publicMember, status: getMembershipStatus(member) };
 }
 
 router.get('/', async (req, res) => {
