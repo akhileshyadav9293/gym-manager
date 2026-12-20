@@ -1,423 +1,186 @@
-import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
-import { Home, Users, CheckSquare, IndianRupee, Wallet, FileText, ChevronDown, ChevronRight, LogOut, User, Menu, X, Moon, Sun, MessageSquare } from 'lucide-react';
-import { useState, useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Link, Outlet, useLocation } from 'react-router-dom';
+import {
+  Activity,
+  CalendarCheck,
+  ChevronDown,
+  ChevronRight,
+  ClipboardList,
+  CreditCard,
+  Dumbbell,
+  FileText,
+  Home,
+  LogOut,
+  Menu,
+  Moon,
+  Sun,
+  User,
+  UserCog,
+  UsersRound,
+  Wallet,
+  X,
+} from 'lucide-react';
 import { getThemeConfig, saveThemeConfig } from '../lib/themeStore';
-import SmsSettingsModal from './SmsSettingsModal';
+
+const navigation = [
+  { to: '/', label: 'Dashboard', icon: Home, standalone: true },
+  { to: '/members', label: 'Members', icon: UsersRound, standalone: true },
+  { to: '/attendance', label: 'Attendance', icon: CalendarCheck, standalone: true },
+  {
+    label: 'Gym operations',
+    icon: Dumbbell,
+    items: [
+      { to: '/plans', label: 'Membership plans', icon: ClipboardList },
+      { to: '/trainers', label: 'Trainers', icon: UserCog },
+      { to: '/classes', label: 'Group classes', icon: Activity },
+      { to: '/equipment', label: 'Equipment', icon: Dumbbell },
+    ],
+  },
+  {
+    label: 'Finance',
+    icon: Wallet,
+    items: [
+      { to: '/payments', label: 'Payments', icon: CreditCard },
+      { to: '/expenses/history', label: 'Expenses', icon: Wallet },
+      { to: '/reports', label: 'Reports', icon: FileText },
+    ],
+  },
+];
+
+const routeLabels = {
+  members: 'Members',
+  attendance: 'Attendance',
+  plans: 'Membership plans',
+  trainers: 'Trainers',
+  classes: 'Group classes',
+  equipment: 'Equipment',
+  payments: 'Payments',
+  expenses: 'Expenses',
+  add: 'Add expense',
+  history: 'Expense history',
+  reports: 'Reports',
+};
+
+function NavLink({ to, label, icon: Icon, onClick }) {
+  const { pathname } = useLocation();
+  const active = pathname === to || (to !== '/' && pathname.startsWith(`${to}/`));
+  return (
+    <Link
+      to={to}
+      onClick={onClick}
+      className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-colors ${
+        active
+          ? 'bg-primary-600 font-semibold text-white shadow-sm'
+          : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700/60'
+      }`}
+    >
+      <Icon className="h-4.5 w-4.5" />
+      {label}
+    </Link>
+  );
+}
 
 export default function Layout() {
   const location = useLocation();
-  const navigate = useNavigate();
-  const [username, setUsername] = useState('User');
+  const [username, setUsername] = useState('Admin');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [themeMode, setThemeMode] = useState('light');
-  const [showProfileMenu, setShowProfileMenu] = useState(false);
-  const [smsModalOpen, setSmsModalOpen] = useState(false);
-  const dropdownRef = useRef(null);
-  
-  const [openSections, setOpenSections] = useState({
-    tiffin: true,
-    payments: true,
-    expenses: true,
-    reports: true
-  });
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [openSections, setOpenSections] = useState({ 'Gym operations': true, Finance: true });
+  const profileRef = useRef(null);
 
   useEffect(() => {
-    const savedName = localStorage.getItem('app_username');
-    if (savedName) setUsername(savedName);
+    setUsername(localStorage.getItem('app_username') || 'Admin');
+    const isDark = document.documentElement.classList.contains('dark');
+    setThemeMode(isDark ? 'dark' : 'light');
 
-    // Sync theme from live DOM first (set synchronously by index.html inline script)
-    // This ensures the icon is correct on first render without waiting for async localforage
-    const domIsDark = document.documentElement.classList.contains('dark');
-    setThemeMode(domIsDark ? 'dark' : 'light');
-
-    // Also load from persistent store in case DOM state isn't set yet
     getThemeConfig().then(config => {
       const mode = config.mode || 'light';
       setThemeMode(mode);
-      if (mode === 'dark') document.documentElement.classList.add('dark');
-      else document.documentElement.classList.remove('dark');
+      document.documentElement.classList.toggle('dark', mode === 'dark');
     });
 
-    const handleClickOutside = (event) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
-        setShowProfileMenu(false);
-      }
+    const closeProfile = event => {
+      if (profileRef.current && !profileRef.current.contains(event.target)) setProfileOpen(false);
     };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('mousedown', closeProfile);
+    return () => document.removeEventListener('mousedown', closeProfile);
   }, []);
 
-  const toggleThemeMode = () => {
-    const newMode = themeMode === 'light' ? 'dark' : 'light';
-    setThemeMode(newMode);
-
-    if (newMode === 'dark') document.documentElement.classList.add('dark');
-    else document.documentElement.classList.remove('dark');
-
-    // Write to plain localStorage so the synchronous head script can read it on next load
-    // (localforage uses IndexedDB which isn't readable synchronously)
-    localStorage.setItem('ssr_theme_mode', JSON.stringify({ mode: newMode }));
-    saveThemeConfig({ mode: newMode });
+  const toggleTheme = () => {
+    const mode = themeMode === 'light' ? 'dark' : 'light';
+    setThemeMode(mode);
+    document.documentElement.classList.toggle('dark', mode === 'dark');
+    localStorage.setItem('ssr_theme_mode', JSON.stringify({ mode }));
+    saveThemeConfig({ mode });
   };
 
-  const toggleSection = (section) => {
-    setOpenSections(prev => ({ ...prev, [section]: !prev[section] }));
-  };
-
-  const handleLogout = () => {
+  const logout = () => {
     localStorage.removeItem('is_authenticated');
     sessionStorage.removeItem('is_authenticated');
     window.location.href = '/';
   };
 
-  const NavItem = ({ to, icon, label, indent = false }) => {
-    const isActive = location.pathname === to;
-    return (
-      <Link
-        to={to}
-        onClick={() => setSidebarOpen(false)}
-        className={`group relative flex items-center justify-between py-2.5 rounded-xl transition-colors duration-150 ${indent ? 'pl-9 pr-3' : 'px-3.5'} ${
-          isActive
-            ? 'bg-gradient-to-r from-primary-600 to-orange-500 text-white font-extrabold shadow-md shadow-primary-600/25'
-            : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700/60 hover:text-gray-900 dark:hover:text-gray-100'
-        }`}
-      >
-        <div className="flex items-center space-x-3">
-          {icon && (
-            <span className={`transition-colors duration-150 ${isActive ? 'text-white' : 'text-gray-400 dark:text-gray-500 group-hover:text-primary-600 dark:group-hover:text-primary-400'}`}>
-              {icon}
-            </span>
-          )}
-          <span className="text-sm tracking-tight">{label}</span>
-        </div>
-        {isActive && (
-          <span className="w-2 h-2 rounded-full bg-white shadow-xs animate-pulse" />
-        )}
-      </Link>
-    );
-  };
-
-  const Section = ({ id, label, icon, children }) => {
-    const isOpen = !!openSections[id];
-    return (
-      <div className="mb-1">
-        <button
-          onClick={() => toggleSection(id)}
-          className="w-full flex items-center justify-between px-3.5 py-2.5 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700/60 hover:text-gray-900 dark:hover:text-white rounded-xl group transition-colors duration-150"
-        >
-          <div className="flex items-center space-x-3">
-            <span className={`transition-colors duration-150 ${isOpen ? 'text-primary-600 dark:text-primary-400' : 'text-gray-400 dark:text-gray-500 group-hover:text-primary-600 dark:group-hover:text-primary-400'}`}>
-              {icon}
-            </span>
-            <span className="text-sm font-semibold tracking-tight">{label}</span>
-          </div>
-          <ChevronDown className={`w-4 h-4 text-gray-400 dark:text-gray-500 transition-transform duration-300 ${isOpen ? 'rotate-180 text-primary-600 dark:text-primary-400' : ''}`} />
-        </button>
-        
-        {/* Smooth GPU-Accelerated Accordion Grid Slide */}
-        <div className={`grid transition-all duration-300 ease-in-out ${isOpen ? 'grid-rows-[1fr] opacity-100 mt-1 mb-1' : 'grid-rows-[0fr] opacity-0 overflow-hidden'}`}>
-          <div className="overflow-hidden space-y-1">
-            {children}
-          </div>
-        </div>
-      </div>
-    );
-  };
-
-  // Compute dynamic breadcrumb items based on current route
-  const getBreadcrumbs = () => {
-    if (location.pathname === '/') {
-      return {
-        isHome: true,
-        crumbs: [{ label: 'Dashboard', to: '/', isLast: true }]
-      };
-    }
-
-    const segments = location.pathname.split('/').filter(Boolean);
-    const labelMap = {
-      customers: 'Customers',
-      tiffin: 'Tiffin Management',
-      daily: 'Daily Attendance',
-      monthly: 'Monthly Plan',
-      status: 'Pause / Resume',
-      payments: 'Payments',
-      history: 'Payment History',
-      pending: 'Pending Payments',
-      billing: 'Monthly Billing',
-      expenses: 'Expenses',
-      add: 'Add Expense',
-      reports: 'Reports',
-      'profit-loss': 'Profit & Loss'
-    };
-
-    let accum = '';
-    const crumbs = segments.map((seg, idx) => {
-      accum += `/${seg}`;
-      const isLast = idx === segments.length - 1;
-      const label = labelMap[seg] || (seg.length > 18 ? 'Customer Profile' : seg.charAt(0).toUpperCase() + seg.slice(1));
-      return { label, to: accum, isLast };
-    });
-
-    return { isHome: false, crumbs };
-  };
-
-  const breadcrumb = getBreadcrumbs();
+  const breadcrumbs = location.pathname === '/'
+    ? ['Dashboard']
+    : location.pathname.split('/').filter(Boolean).map(segment => routeLabels[segment] || segment);
 
   return (
-    <div className="flex h-screen bg-gray-50 dark:bg-gray-900 transition-colors duration-200">
-      
-      {/* Mobile Sidebar Overlay */}
-      {sidebarOpen && (
-        <div 
-          className="fixed inset-0 bg-black/50 z-40 md:hidden no-print"
-          onClick={() => setSidebarOpen(false)}
-        />
-      )}
-
-      {/* Sidebar */}
-      <aside className={`fixed md:static inset-y-0 left-0 w-64 bg-white dark:bg-gray-800 border-r border-gray-200 dark:border-gray-700 flex flex-col z-50 transform transition-transform duration-300 ease-in-out ${sidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'} no-print`}>
-        <div className="p-5 border-b border-gray-200 dark:border-gray-700 sticky top-0 bg-white dark:bg-gray-800 z-10 flex justify-between items-center">
-          <div className="flex items-center space-x-2.5">
-            <div className="w-12 h-12 rounded-xl overflow-hidden shadow-md ring-1 ring-primary-200 dark:ring-gray-600 flex-shrink-0">
-              <img
-                src="/shree-shyam-rasoi-logo.svg"
-                alt="Shree Shyam Rasoi Logo"
-                className="w-full h-full object-cover"
-              />
-            </div>
-            <div>
-              <h1 className="text-base font-extrabold text-gray-900 dark:text-gray-100 leading-tight">Shree Shyam Rasoi</h1>
-              <p className="text-[10px] text-gray-400 dark:text-gray-500 font-semibold tracking-wide">TIFFIN MANAGEMENT</p>
-            </div>
+    <div className="flex h-screen bg-gray-50 transition-colors dark:bg-gray-900">
+      {sidebarOpen && <button aria-label="Close navigation" className="fixed inset-0 z-40 bg-black/50 md:hidden" onClick={() => setSidebarOpen(false)} />}
+      <aside className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-gray-200 bg-white transition-transform dark:border-gray-700 dark:bg-gray-800 md:static md:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+        <div className="flex items-center justify-between border-b border-gray-100 p-5 dark:border-gray-700">
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary-600 text-white shadow-sm"><Dumbbell className="h-6 w-6" /></div>
+            <div><h1 className="font-bold text-gray-900 dark:text-gray-100">Gym Manager</h1><p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Membership &amp; operations</p></div>
           </div>
-          <button onClick={() => setSidebarOpen(false)} className="md:hidden text-gray-500 dark:text-gray-400 hover:text-gray-700 p-1">
-            <X className="w-5 h-5" />
-          </button>
+          <button onClick={() => setSidebarOpen(false)} aria-label="Close menu" className="rounded-lg p-1 text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-700 md:hidden"><X className="h-5 w-5" /></button>
         </div>
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto sidebar-scrollbar">
-          <div className="mb-4">
-            <NavItem to="/" icon={<Home className="w-5 h-5" />} label="Dashboard" />
-            <NavItem to="/customers" icon={<Users className="w-5 h-5" />} label="Customers" />
-          </div>
 
-          <Section id="tiffin" label="Tiffin Management" icon={<CheckSquare className="w-5 h-5" />}>
-            <NavItem to="/tiffin/daily" label="Daily Tiffin" indent />
-            <NavItem to="/tiffin/monthly" label="Monthly Plan" indent />
-            <NavItem to="/tiffin/status" label="Pause / Resume" indent />
-          </Section>
-
-          <Section id="payments" label="Payments" icon={<IndianRupee className="w-5 h-5" />}>
-            <NavItem to="/payments/history" label="Payment History" indent />
-            <NavItem to="/payments/pending" label="Pending Payments" indent />
-            <NavItem to="/payments/billing" label="Monthly Billing" indent />
-          </Section>
-
-          <Section id="expenses" label="Expenses" icon={<Wallet className="w-5 h-5" />}>
-            <NavItem to="/expenses/add" label="Add Expense" indent />
-            <NavItem to="/expenses/history" label="Expense History" indent />
-          </Section>
-
-          <Section id="reports" label="Reports" icon={<FileText className="w-5 h-5" />}>
-            <NavItem to="/reports/daily" label="Daily Report" indent />
-            <NavItem to="/reports/monthly" label="Monthly Report" indent />
-            <NavItem to="/reports/profit-loss" label="Profit / Loss" indent />
-          </Section>
+        <nav className="flex-1 space-y-2 overflow-y-auto p-3">
+          {navigation.map(section => section.standalone ? (
+            <NavLink key={section.to} {...section} onClick={() => setSidebarOpen(false)} />
+          ) : (
+            <div key={section.label}>
+              <button onClick={() => setOpenSections(current => ({ ...current, [section.label]: !current[section.label] }))} className="flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700/60">
+                <span className="flex items-center gap-3"><section.icon className="h-4.5 w-4.5 text-primary-600" />{section.label}</span>
+                <ChevronDown className={`h-4 w-4 transition-transform ${openSections[section.label] ? 'rotate-180' : ''}`} />
+              </button>
+              {openSections[section.label] && <div className="mt-1 space-y-1 pl-3">{section.items.map(item => <NavLink key={item.to} {...item} onClick={() => setSidebarOpen(false)} />)}</div>}
+            </div>
+          ))}
         </nav>
 
-        {/* Logout Button */}
-        <div className="p-4 border-t border-gray-100 dark:border-gray-700 sticky bottom-0 z-10 bg-white dark:bg-gray-800">
-          <button
-            onClick={handleLogout}
-            className="w-full flex items-center justify-center space-x-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-rose-500 to-red-600 hover:from-rose-600 hover:to-red-700 text-white font-bold shadow-md hover:shadow-lg active:scale-95 transition-all duration-200"
-          >
-            <LogOut className="w-4 h-4" />
-            <span className="text-sm">Log Out</span>
-          </button>
+        <div className="border-t border-gray-100 p-4 dark:border-gray-700">
+          <button onClick={logout} className="flex w-full items-center justify-center gap-2 rounded-xl bg-gray-100 px-4 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"><LogOut className="h-4 w-4" />Log out</button>
         </div>
       </aside>
 
-      {/* Main Content */}
-      <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden flex flex-col h-screen w-full relative">
-        <header
-          className="sticky top-0 z-40 border-b border-gray-200 dark:border-gray-700 px-4 sm:px-8 py-3 flex items-center justify-between no-print shadow-xs transition-colors backdrop-blur-md"
-          style={{ backgroundColor: themeMode === 'dark' ? '#1f2937ee' : '#ffffffee' }}
-        >
-          {/* Breadcrumb Navigation */}
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-            <button onClick={() => setSidebarOpen(true)} className="md:hidden text-gray-500 dark:text-gray-400 p-2 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors shrink-0">
-              <Menu className="w-5 h-5" />
-            </button>
-            
-            <nav className="flex items-center gap-1.5 sm:gap-2 px-3 py-1.5 rounded-2xl bg-gray-100/80 dark:bg-gray-800/80 border border-gray-200/60 dark:border-gray-700/60 shadow-xs overflow-x-auto no-scrollbar">
-              <Link
-                to="/"
-                className="p-1 rounded-lg text-gray-500 hover:text-primary-600 dark:text-gray-400 dark:hover:text-primary-400 hover:bg-white/80 dark:hover:bg-gray-700/80 transition-all flex items-center shrink-0"
-                title="Dashboard Home"
-              >
-                <Home className="w-4 h-4" />
-              </Link>
-
-              {breadcrumb.isHome ? (
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <ChevronRight className="w-3.5 h-3.5 text-gray-400 dark:text-gray-500" />
-                  <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-xl bg-white dark:bg-gray-700 text-gray-900 dark:text-white font-extrabold text-xs sm:text-sm shadow-xs border border-gray-200/50 dark:border-gray-600/50">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                    Dashboard
-                  </span>
-                </div>
-              ) : (
-                breadcrumb.crumbs.map((crumb) => (
-                  <div key={crumb.to} className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                    <ChevronRight className="w-3.5 h-3.5 text-gray-400 dark:text-gray-500 shrink-0" />
-                    {crumb.isLast ? (
-                      <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-xl bg-white dark:bg-gray-700 text-gray-900 dark:text-white font-extrabold text-xs sm:text-sm shadow-xs border border-gray-200/50 dark:border-gray-600/50">
-                        <span className="w-1.5 h-1.5 rounded-full bg-primary-500 animate-pulse" />
-                        {crumb.label}
-                      </span>
-                    ) : (
-                      <Link
-                        to={crumb.to}
-                        className="text-xs sm:text-sm font-semibold text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200 transition-colors px-1 py-0.5 rounded-lg hover:bg-white/60 dark:hover:bg-gray-700/60"
-                      >
-                        {crumb.label}
-                      </Link>
-                    )}
-                  </div>
-                ))
-              )}
+      <main className="flex h-screen min-w-0 flex-1 flex-col overflow-y-auto">
+        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-gray-200 bg-white/90 px-4 py-3 backdrop-blur dark:border-gray-700 dark:bg-gray-800/90 sm:px-7">
+          <div className="flex min-w-0 items-center gap-3">
+            <button onClick={() => setSidebarOpen(true)} aria-label="Open menu" className="rounded-xl p-2 text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700 md:hidden"><Menu className="h-5 w-5" /></button>
+            <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 truncate text-sm">
+              <Link to="/" className="text-gray-400 hover:text-primary-600"><Home className="h-4 w-4" /></Link>
+              {breadcrumbs.map((crumb, index) => <span key={`${crumb}-${index}`} className="flex items-center gap-1.5"><ChevronRight className="h-3.5 w-3.5 text-gray-300" /><span className={`${index === breadcrumbs.length - 1 ? 'font-semibold text-gray-800 dark:text-gray-100' : 'text-gray-500'} truncate`}>{crumb}</span></span>)}
             </nav>
           </div>
 
-          <div className="flex items-center space-x-2.5 sm:space-x-4 shrink-0">
-            {/* SMS Gateway Settings Button */}
-            <button
-              onClick={() => setSmsModalOpen(true)}
-              className="p-2 text-gray-600 dark:text-gray-300 hover:bg-blue-50 dark:hover:bg-blue-950/40 hover:text-blue-600 dark:hover:text-blue-400 rounded-xl transition-all flex items-center gap-1.5 border border-gray-200/60 dark:border-gray-700 hover:border-blue-200 dark:hover:border-blue-800 shadow-xs"
-              title="SMS Settings (Fast2SMS)"
-            >
-              <MessageSquare className="w-4 h-4 text-blue-500" />
-              <span className="hidden md:inline text-xs font-bold text-blue-600 dark:text-blue-400">Fast2SMS</span>
-            </button>
-
-            {/* Theme Toggle Button */}
-            <button
-              onClick={toggleThemeMode}
-              className="p-2 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-xl transition-all flex items-center gap-2 border border-gray-200/60 dark:border-gray-700 hover:border-gray-300 shadow-xs"
-              title={themeMode === 'light' ? 'Switch to Dark Mode' : 'Switch to Light Mode'}
-            >
-              {themeMode === 'light' ? (
-                <Moon className="w-4 h-4 text-gray-600" />
-              ) : (
-                <Sun className="w-4 h-4 text-amber-400" />
-              )}
-            </button>
-
-            {/* User Profile Dropdown */}
-            <div className="relative border-l border-gray-200 dark:border-gray-700 pl-2.5 sm:pl-4" ref={dropdownRef}>
-              <button
-                onClick={() => setShowProfileMenu(!showProfileMenu)}
-                className="flex items-center space-x-2 p-1 sm:p-1.5 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-700/60 transition-all focus:outline-none group border border-transparent hover:border-gray-200 dark:hover:border-gray-700"
-              >
-                <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-tr from-primary-600 to-amber-500 text-white flex items-center justify-center shrink-0 shadow-md font-bold text-sm">
-                  {username ? username.charAt(0).toUpperCase() : <User className="w-4 h-4" />}
-                </div>
-                <div className="text-left hidden sm:block">
-                  <p className="text-xs font-bold text-gray-800 dark:text-gray-100 leading-tight">{username}</p>
-                  <p className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">Online</p>
-                </div>
-                <ChevronDown className={`w-3.5 h-3.5 text-gray-400 group-hover:text-gray-600 dark:group-hover:text-gray-300 transition-transform duration-200 ${showProfileMenu ? 'rotate-180' : ''}`} />
+          <div className="flex items-center gap-2">
+            <button onClick={toggleTheme} aria-label={themeMode === 'light' ? 'Switch to dark theme' : 'Switch to light theme'} className="rounded-xl border border-gray-200 p-2 text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-700">{themeMode === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4 text-amber-400" />}</button>
+            <div className="relative" ref={profileRef}>
+              <button onClick={() => setProfileOpen(open => !open)} className="flex items-center gap-2 rounded-xl p-1.5 hover:bg-gray-100 dark:hover:bg-gray-700">
+                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary-600 text-sm font-bold text-white">{username.charAt(0).toUpperCase()}</span>
+                <span className="hidden text-sm font-medium text-gray-700 dark:text-gray-200 sm:block">{username}</span>
+                <ChevronDown className="h-4 w-4 text-gray-400" />
               </button>
-
-              {/* Profile Menu Popup with attractive smooth animation */}
-              {showProfileMenu && (
-                <div className="absolute right-0 mt-2 w-64 bg-white dark:bg-gray-800 rounded-2xl shadow-2xl border border-gray-100 dark:border-gray-700 py-2 z-50 animate-dropdown">
-                  {/* User Info Header */}
-                  <div className="px-4 py-3 border-b border-gray-100 dark:border-gray-700 flex items-center space-x-3">
-                    <div className="w-11 h-11 rounded-full bg-primary-100 dark:bg-primary-900/50 border border-primary-200 dark:border-primary-700 flex items-center justify-center text-primary-600 dark:text-primary-400 font-bold text-lg shadow-sm shrink-0">
-                      {username ? username.charAt(0).toUpperCase() : 'U'}
-                    </div>
-                    <div className="overflow-hidden">
-                      <p className="text-sm font-bold text-gray-800 dark:text-gray-100 truncate">{username}</p>
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-primary-50 dark:bg-primary-900/40 text-primary-700 dark:text-primary-300 mt-0.5">
-                        Admin Profile
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Actions */}
-                  <div className="py-1">
-                    <button
-                      onClick={() => {
-                        toggleThemeMode();
-                      }}
-                      className="w-full flex items-center justify-between px-4 py-2.5 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
-                    >
-                      <div className="flex items-center space-x-2.5">
-                        {themeMode === 'light' ? <Moon className="w-4 h-4 text-gray-500" /> : <Sun className="w-4 h-4 text-amber-400" />}
-                        <span>{themeMode === 'light' ? 'Dark Theme' : 'Light Theme'}</span>
-                      </div>
-                      <span className="text-xs text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded-md capitalize">
-                        {themeMode}
-                      </span>
-                    </button>
-
-                    <button
-                      onClick={() => {
-                        setShowProfileMenu(false);
-                        setSmsModalOpen(true);
-                      }}
-                      className="w-full flex items-center space-x-2.5 px-4 py-2.5 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
-                    >
-                      <MessageSquare className="w-4 h-4 text-blue-500" />
-                      <span>SMS Gateway (Fast2SMS)</span>
-                    </button>
-
-                    <button
-                      onClick={() => {
-                        setShowProfileMenu(false);
-                        if (confirm('Switch profile? You will need to re-enter your PIN.')) {
-                          localStorage.removeItem('is_authenticated');
-                          sessionStorage.removeItem('is_authenticated');
-                          window.location.href = '/';
-                        }
-                      }}
-                      className="w-full flex items-center space-x-2.5 px-4 py-2.5 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
-                    >
-                      <User className="w-4 h-4 text-gray-500 dark:text-gray-400" />
-                      <span>Switch User</span>
-                    </button>
-                  </div>
-
-                  <div className="border-t border-gray-100 dark:border-gray-700 pt-1">
-                    <button
-                      onClick={() => {
-                        setShowProfileMenu(false);
-                        handleLogout();
-                      }}
-                      className="w-full flex items-center space-x-2.5 px-4 py-2.5 text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 font-medium transition-colors"
-                    >
-                      <LogOut className="w-4 h-4" />
-                      <span>Log Out</span>
-                    </button>
-                  </div>
-                </div>
-              )}
+              {profileOpen && <div className="absolute right-0 mt-2 w-48 rounded-xl border border-gray-100 bg-white p-2 shadow-xl dark:border-gray-700 dark:bg-gray-800"><p className="px-3 py-2 text-xs text-gray-500">Signed in as {username}</p><button onClick={() => { setProfileOpen(false); logout(); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"><User className="h-4 w-4" />Log out</button></div>}
             </div>
           </div>
         </header>
 
-        <div className="p-4 sm:p-8 flex-1">
-          <Outlet />
-        </div>
-
-        {/* Footer */}
-        <footer className="mt-auto py-6 px-4 sm:px-8 border-t border-gray-200 dark:border-gray-800 text-center text-sm text-gray-500 dark:text-gray-400 no-print">
-          <p>© {new Date().getFullYear()} Shree Shyam Rasoi. All rights reserved.</p>
-          <p className="text-xs mt-1 opacity-75">Tiffin Service Management System</p>
-        </footer>
-
-        {/* SMS Settings Modal */}
-        <SmsSettingsModal isOpen={smsModalOpen} onClose={() => setSmsModalOpen(false)} />
+        <div className="flex-1 p-4 sm:p-7"><Outlet /></div>
+        <footer className="border-t border-gray-200 px-4 py-4 text-center text-xs text-gray-400 dark:border-gray-800">Gym Management System · {new Date().getFullYear()}</footer>
       </main>
     </div>
   );

@@ -1,5 +1,5 @@
 /**
- * api.js — Central HTTP client for the Shree Shyam Rasoi backend.
+ * api.js — Central HTTP client for the gym management backend.
  *
  * All fetch calls go through here. The base URL is /api (Vite proxies
  * this to http://localhost:3001 in development).
@@ -30,6 +30,25 @@ const post = (path, body)  => request('POST', path, body);
 const put  = (path, body)  => request('PUT', path, body);
 const patch = (path, body) => request('PATCH', path, body);
 const del  = (path)        => request('DELETE', path);
+
+// ─── Gym management ──────────────────────────────────────────────────────────
+
+export const apiGetGymResource = (resource) =>
+  get(`/gym/${encodeURIComponent(resource)}`);
+export const apiAddGymResource = (resource, data) =>
+  post(`/gym/${encodeURIComponent(resource)}`, data);
+export const apiUpdateGymResource = (resource, data) =>
+  put(`/gym/${encodeURIComponent(resource)}/${encodeURIComponent(data.id)}`, data);
+export const apiDeleteGymResource = (resource, id) =>
+  del(`/gym/${encodeURIComponent(resource)}/${encodeURIComponent(id)}`);
+export const apiGetAttendance = (date) =>
+  get(`/gym/attendance?date=${encodeURIComponent(date)}`);
+export const apiCheckInMember = (memberId, date) =>
+  post('/gym/attendance', { memberId, date });
+export const apiCheckOutMember = (id) =>
+  patch(`/gym/attendance/${encodeURIComponent(id)}/checkout`, {});
+export const apiScanMemberQr = (qrToken, date) =>
+  post('/gym/attendance/scan', { qrToken, date });
 
 // ─── Customers ────────────────────────────────────────────────────────────────
 

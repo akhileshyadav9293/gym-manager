@@ -1,14 +1,24 @@
 const express = require('express');
 const router  = express.Router();
-const db      = require('../db/database');
+const { db }  = require('../db/database');
 
-function getApiKey() {
-  return process.env.FAST2SMS_API_KEY || db.get('settings.fast2sms_api_key').value() || '';
+async function getApiKey() {
+  if (process.env.FAST2SMS_API_KEY) return process.env.FAST2SMS_API_KEY;
+  const result = await db.execute({
+    sql: 'SELECT value FROM settings WHERE key = ?',
+    args: ['fast2sms_api_key'],
+  });
+  return result.rows[0]?.value || '';
 }
 
 // GET /api/sms/config — check if Fast2SMS key is present & fetch wallet balance
 router.get('/config', async (req, res) => {
-  const apiKey = getApiKey();
+  let apiKey;
+  try {
+    apiKey = await getApiKey();
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
   if (!apiKey) {
     return res.json({
       hasKey: false,
@@ -42,14 +52,22 @@ router.get('/config', async (req, res) => {
 });
 
 // POST /api/sms/config — save Fast2SMS API key
-router.post('/config', (req, res) => {
+router.post('/config', async (req, res) => {
   const { apiKey } = req.body;
   if (!apiKey || !apiKey.trim()) {
     return res.status(400).json({ error: 'API key is required' });
   }
 
-  db.set('settings.fast2sms_api_key', apiKey.trim()).write();
-  res.json({ success: true, message: 'Fast2SMS API key saved successfully' });
+  try {
+    await db.execute({
+      sql: `INSERT INTO settings (key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      args: ['fast2sms_api_key', apiKey.trim()],
+    });
+    res.json({ success: true, message: 'Fast2SMS API key saved successfully' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 // POST /api/sms/send — send direct SMS to Indian mobile number
@@ -62,7 +80,12 @@ router.post('/send', async (req, res) => {
     return res.status(400).json({ error: 'Message content is required' });
   }
 
-  const apiKey = getApiKey();
+  let apiKey;
+  try {
+    apiKey = await getApiKey();
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
   if (!apiKey) {
     return res.status(400).json({
       error: 'Fast2SMS API Key is not configured. Please add your key in SMS Settings.',

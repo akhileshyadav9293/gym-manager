@@ -1,5 +1,5 @@
 /**
- * PM2 ecosystem config for Shree Shyam Rasoi
+ * PM2 ecosystem config for Gym Management
  * Usage:
  *   pm2 start ecosystem.config.cjs       -- start the app
  *   pm2 save                              -- save process list
@@ -8,7 +8,7 @@
 module.exports = {
   apps: [
     {
-      name: 'rasoi-server',
+      name: 'gym-management-server',
       script: 'server/index.js',
       cwd: __dirname,
       env: {

@@ -1,5 +1,5 @@
 {
-  "name": "shree-shyam-rasoi",
+  "name": "gym-management",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -12,12 +12,13 @@
     "server:dev": "cd server && npx nodemon index.js",
     "build:prod": "vite build",
     "start": "node server/index.js",
-    "start:prod": "node server/index.js",
-    "postinstall": "npm --prefix server install"
+    "start:prod": "node server/index.js"
   },
   "dependencies": {
+    "html5-qrcode": "^2.3.9",
     "localforage": "^1.10.0",
     "lucide-react": "^1.33.0",
+    "qrcode.react": "^4.2.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-router-dom": "^7.18.2"

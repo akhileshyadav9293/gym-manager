@@ -9,14 +9,14 @@
  *   - server/data/rasoi.db to exist (local SQLite file)
  */
 
-require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
-
-const BetterSQLite = require('better-sqlite3');
-const { createClient } = require('@libsql/client');
 const path = require('path');
 const fs   = require('fs');
+const { pathToFileURL } = require('url');
+const { createClient } = require('@libsql/client');
 
-const LOCAL_DB = path.join(__dirname, '..', 'data', 'rasoi.db');
+require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
+
+const LOCAL_DB = path.resolve(__dirname, '..', process.env.DB_PATH || 'data/rasoi.db');
 
 if (!fs.existsSync(LOCAL_DB)) {
   console.error('❌ Local rasoi.db not found at:', LOCAL_DB);
@@ -28,7 +28,7 @@ if (!process.env.TURSO_DATABASE_URL) {
   process.exit(1);
 }
 
-const local  = new BetterSQLite(LOCAL_DB);
+const local  = createClient({ url: pathToFileURL(LOCAL_DB).href });
 const turso  = createClient({
   url:       process.env.TURSO_DATABASE_URL,
   authToken: process.env.TURSO_AUTH_TOKEN,
@@ -38,7 +38,7 @@ async function migrate() {
   console.log('🚀 Starting migration: rasoi.db → Turso...\n');
 
   // ── Customers ──────────────────────────────────────────────────────────────
-  const customers = local.prepare('SELECT * FROM customers').all();
+  const customers = (await local.execute('SELECT * FROM customers')).rows;
   console.log(`👥 Migrating ${customers.length} customers...`);
   for (const c of customers) {
     await turso.execute({
@@ -56,7 +56,7 @@ async function migrate() {
   console.log(`   ✅ ${customers.length} customers done`);
 
   // ── Deliveries ─────────────────────────────────────────────────────────────
-  const deliveries = local.prepare('SELECT * FROM deliveries').all();
+  const deliveries = (await local.execute('SELECT * FROM deliveries')).rows;
   console.log(`🛵 Migrating ${deliveries.length} delivery records...`);
   for (const d of deliveries) {
     await turso.execute({
@@ -67,7 +67,7 @@ async function migrate() {
   console.log(`   ✅ ${deliveries.length} deliveries done`);
 
   // ── Expenses ───────────────────────────────────────────────────────────────
-  const expenses = local.prepare('SELECT * FROM expenses').all();
+  const expenses = (await local.execute('SELECT * FROM expenses')).rows;
   console.log(`💸 Migrating ${expenses.length} expenses...`);
   for (const e of expenses) {
     await turso.execute({
@@ -78,7 +78,7 @@ async function migrate() {
   console.log(`   ✅ ${expenses.length} expenses done`);
 
   // ── Payments ───────────────────────────────────────────────────────────────
-  const payments = local.prepare('SELECT * FROM payments').all();
+  const payments = (await local.execute('SELECT * FROM payments')).rows;
   console.log(`💳 Migrating ${payments.length} payments...`);
   for (const p of payments) {
     await turso.execute({
@@ -89,7 +89,7 @@ async function migrate() {
   console.log(`   ✅ ${payments.length} payments done`);
 
   // ── Settings ───────────────────────────────────────────────────────────────
-  const settings = local.prepare('SELECT * FROM settings').all();
+  const settings = (await local.execute('SELECT * FROM settings')).rows;
   console.log(`⚙️  Migrating ${settings.length} settings...`);
   for (const s of settings) {
     await turso.execute({
@@ -101,10 +101,13 @@ async function migrate() {
   console.log(`   ✅ ${settings.length} settings done`);
 
   console.log('\n🎉 Migration complete! Your data is now in Turso cloud.');
-  local.close();
+  await local.close();
+  await turso.close();
 }
 
 migrate().catch(err => {
   console.error('❌ Migration failed:', err.message);
+  local.close();
+  turso.close();
   process.exit(1);
 });

@@ -1,7 +1,8 @@
-require('dotenv').config();
+const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '.env') });
+
 const express = require('express');
 const cors    = require('cors');
-const path    = require('path');
 
 const { initDB } = require('./db/database');
 
@@ -23,6 +24,7 @@ app.use('/api/expenses',   require('./routes/expenses'));
 app.use('/api/payments',   require('./routes/payments'));
 app.use('/api/auth',       require('./routes/auth'));
 app.use('/api/sms',        require('./routes/sms'));
+app.use('/api/gym',        require('./routes/gym'));
 
 // ─── Health check ─────────────────────────────────────────────────────────────
 app.get('/api/health', (req, res) => {
@@ -52,7 +54,7 @@ app.use((err, req, res, next) => {
 initDB()
   .then(() => {
     app.listen(PORT, () => {
-      console.log(`✅ Shree Shyam Rasoi running on http://localhost:${PORT}`);
+      console.log(`✅ Gym Management running on http://localhost:${PORT}`);
       if (isProd) console.log(`   Open this URL in your browser to use the app.`);
       else console.log(`   Dev mode — frontend served by Vite on port 5173`);
     });

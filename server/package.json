@@ -1,5 +1,5 @@
 {
-  "name": "shree-shyam-rasoi-server",
+  "name": "gym-management-server",
   "version": "1.0.0",
   "description": "Node.js/Express backend for Shree Shyam Rasoi",
   "type": "commonjs",
@@ -10,15 +10,11 @@
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",
-    "better-sqlite3": "^13.0.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^4.18.3"
   },
   "devDependencies": {
     "nodemon": "^3.1.0"
-  },
-  "allowScripts": {
-    "better-sqlite3@13.0.3": true
   }
 }

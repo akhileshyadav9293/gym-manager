@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: shree-shyam-rasoi
+    name: gym-management
     env: node
     region: singapore      # India ke sabse paas
     plan: free

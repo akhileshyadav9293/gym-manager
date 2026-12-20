@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { addExpense } from '../../lib/store';
 import { Wallet, Tag, FileText, Calendar } from 'lucide-react';
+import { localDate } from '../../lib/dates';
 
 export default function AddExpense() {
   const [formData, setFormData] = useState({
     amount: '',
-    category: 'groceries',
+    category: 'utilities',
     description: '',
-    date: new Date().toISOString().split('T')[0]
+    date: localDate()
   });
   const [success, setSuccess] = useState(false);
 
@@ -16,14 +17,14 @@ export default function AddExpense() {
     await addExpense(formData);
     setSuccess(true);
     setTimeout(() => setSuccess(false), 3000);
-    setFormData({ amount: '', category: 'groceries', description: '', date: new Date().toISOString().split('T')[0] });
+    setFormData({ amount: '', category: 'utilities', description: '', date: localDate() });
   };
 
   return (
     <div className="max-w-2xl mx-auto">
       <div className="mb-6">
-        <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100">Add Expense</h2>
-        <p className="text-gray-500 dark:text-gray-400 text-sm mt-1">Record your daily business expenses</p>
+        <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100">Add Gym Expense</h2>
+        <p className="text-gray-500 dark:text-gray-400 text-sm mt-1">Record operating and facility costs</p>
       </div>
 
       {success && (
@@ -71,11 +72,11 @@ export default function AddExpense() {
               onChange={e => setFormData({ ...formData, category: e.target.value })}
               className="w-full px-4 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 rounded-lg focus:ring-2 focus:ring-primary-500 outline-none"
             >
-              <option value="groceries">Groceries (Oil, Rice, Dal, Flours etc.)</option>
-              <option value="vegetables">Vegetables (Sabzi)</option>
-              <option value="dairy">Dairy & Milk</option>
-              <option value="packaging">Packaging Materials</option>
-              <option value="gas">Gas</option>
+              <option value="rent">Rent</option>
+              <option value="utilities">Utilities</option>
+              <option value="staff">Staff and trainer payroll</option>
+              <option value="equipment">Equipment and maintenance</option>
+              <option value="cleaning">Cleaning and supplies</option>
               <option value="other">Other</option>
             </select>
           </div>

@@ -151,7 +151,7 @@ export default function Login({ onLogin }) {
   };
 
   const handleResetProfile = async () => {
-    if (confirm('Are you sure you want to reset your PIN and profile? This will not delete customer or business data, only your login credentials.')) {
+    if (confirm('Are you sure you want to reset your PIN and profile? This will not delete gym data, only your login credentials.')) {
       try {
         await apiResetAuth();
       } catch {}
@@ -173,7 +173,7 @@ export default function Login({ onLogin }) {
       <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center">
         <div className="flex flex-col items-center gap-3">
           <div className="w-10 h-10 border-3 border-primary-500 border-t-transparent rounded-full animate-spin" />
-          <p className="text-sm font-medium text-gray-500 dark:text-gray-400">Loading Shree Shyam Rasoi...</p>
+          <p className="text-sm font-medium text-gray-500 dark:text-gray-400">Loading Gym Management...</p>
         </div>
       </div>
     );
@@ -204,7 +204,7 @@ export default function Login({ onLogin }) {
 
         <p className="text-gray-500 dark:text-gray-400 text-center text-xs sm:text-sm mb-6 max-w-xs font-medium">
           {isSetup
-            ? (step === 0 ? 'Enter your name to set up Shree Shyam Rasoi' : step === 1 ? 'Create a 4-digit PIN to secure your app' : 'Re-enter your 4-digit PIN to confirm')
+            ? (step === 0 ? 'Enter your name to set up Gym Management' : step === 1 ? 'Create a 4-digit PIN to secure your app' : 'Re-enter your 4-digit PIN to confirm')
             : 'Enter your 4-digit PIN (use keyboard or keypad below)'}
         </p>
 

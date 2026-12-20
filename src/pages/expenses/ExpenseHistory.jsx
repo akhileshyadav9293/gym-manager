@@ -88,8 +88,8 @@ export default function ExpenseHistory() {
     <div>
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
         <div>
-          <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100">Expense History</h2>
-          <p className="text-gray-500 dark:text-gray-400 text-sm mt-1">Review all your recorded expenses</p>
+          <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100">Gym Expenses</h2>
+          <p className="text-gray-500 dark:text-gray-400 text-sm mt-1">Review facility, equipment, and operating costs</p>
         </div>
         
         <div className="flex flex-col sm:flex-row gap-3 items-end sm:items-center">

@@ -1,16 +1,16 @@
-# React + Vite
+# Gym Management System
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+## Run locally
 
-Currently, two official plugins are available:
+1. Install the frontend dependencies from the project root with `npm install`.
+2. In a second terminal, run `cd server`, then `npm install`, then `cd ..`.
+3. In the first terminal, start the API with `npm run server`.
+4. In another terminal at the project root, run `npm run dev` and open the URL Vite prints (usually `http://localhost:5173`).
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+The app manages members, membership plans, QR check-ins, trainers, group classes, equipment, payments, and expenses. A member's QR card is available from the Members page; staff scan it on the Attendance page. Camera access requires localhost or HTTPS.
 
-## React Compiler
+The backend reads `server/.env`. Without Turso credentials, it uses the local SQLite database configured by `DB_PATH` and creates it automatically. To use Turso, set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` in `server/.env`.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Production
 
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+Run `npm run build` and then `npm start`. The backend serves the generated frontend from `dist`.
