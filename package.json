@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "oxlint",
+    "test:members": "node --test server/tests/gym-members.test.js",
     "preview": "vite preview",
     "server": "node server/index.js",
     "server:dev": "cd server && npx nodemon index.js",
@@ -15,13 +16,16 @@
     "start:prod": "node server/index.js"
   },
   "dependencies": {
+    "@hookform/resolvers": "^7.0.24",
     "html5-qrcode": "^2.3.9",
     "localforage": "^1.10.0",
     "lucide-react": "^1.33.0",
     "qrcode.react": "^4.2.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
-    "react-router-dom": "^7.18.2"
+    "react-hook-form": "^7.94.0",
+    "react-router-dom": "^7.18.2",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.3",

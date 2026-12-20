@@ -1,0 +1,130 @@
+import { useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  CalendarCheck,
+  CalendarDays,
+  CreditCard,
+  Edit3,
+  History,
+  UserRound,
+  Wallet,
+} from 'lucide-react';
+import { Link, useParams } from 'react-router-dom';
+import { apiGetGymMember } from '../../lib/api';
+
+const money = amount => `₹${Number(amount || 0).toLocaleString('en-IN')}`;
+const displayDate = value => value ? new Date(`${String(value).slice(0, 10)}T00:00:00`).toLocaleDateString() : '—';
+const displayTime = value => value ? new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—';
+const badgeClass = {
+  active: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300',
+  expired: 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300',
+  suspended: 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300',
+  pending: 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300',
+};
+
+function SectionCard({ title, icon: Icon, children, action }) {
+  return (
+    <div className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm dark:border-gray-700 dark:bg-gray-800">
+      <div className="mb-4 flex items-center justify-between gap-3">
+        <h2 className="flex items-center gap-2 font-semibold text-gray-900 dark:text-gray-100"><Icon className="h-4 w-4 text-primary-600" />{title}</h2>
+        {action}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function EmptyRows({ children }) {
+  return <p className="py-8 text-center text-sm text-gray-500 dark:text-gray-400">{children}</p>;
+}
+
+export default function MemberDetails() {
+  const { id } = useParams();
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    apiGetGymMember(id).then(result => {
+      if (active) setData(result);
+    }).catch(err => {
+      if (active) setError(err.message || 'Could not load member details.');
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [id]);
+
+  if (loading) return <div className="space-y-4"><div className="h-40 animate-pulse rounded-2xl bg-gray-100 dark:bg-gray-800" />{[1, 2, 3].map(item => <div key={item} className="h-44 animate-pulse rounded-2xl bg-gray-100 dark:bg-gray-800" />)}</div>;
+  if (error) return <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300"><p>{error}</p><Link to="/members" className="mt-3 inline-block font-semibold underline">Back to members</Link></div>;
+  if (!data) return null;
+
+  const { member, memberships, payments, attendance, audit } = data;
+  const remainingDays = member.endDate
+    ? Math.max(0, Math.ceil((new Date(`${member.endDate}T00:00:00`).getTime() - new Date(new Date().toDateString()).getTime()) / 86400000))
+    : null;
+
+  return (
+    <section className="space-y-5">
+      <Link to="/members" className="inline-flex items-center gap-2 text-sm font-medium text-gray-500 hover:text-primary-600"><ArrowLeft className="h-4 w-4" />Back to members</Link>
+      <div className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm dark:border-gray-700 dark:bg-gray-800 sm:p-6">
+        <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-4">
+            {member.profilePhoto ? <img src={member.profilePhoto} alt="" className="h-16 w-16 rounded-2xl object-cover" /> : <span className="flex h-16 w-16 items-center justify-center rounded-2xl bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300"><UserRound className="h-8 w-8" /></span>}
+            <div>
+              <div className="flex flex-wrap items-center gap-2"><h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">{member.name}</h1><span className={`rounded-full px-2.5 py-1 text-xs font-semibold capitalize ${badgeClass[member.status] || badgeClass.pending}`}>{member.status}</span></div>
+              <p className="mt-1 font-mono text-xs font-semibold text-primary-700 dark:text-primary-300">{member.memberCode}</p>
+              <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">{member.phone}{member.email ? ` · ${member.email}` : ''}</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Link to={`/members/${id}/edit`} className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"><Edit3 className="h-4 w-4" />Edit member</Link>
+            <Link to={`/members/${id}/renew`} className="inline-flex items-center gap-2 rounded-xl bg-primary-600 px-3.5 py-2.5 text-sm font-semibold text-white hover:bg-primary-700"><CalendarDays className="h-4 w-4" />Renew membership</Link>
+          </div>
+        </div>
+        <div className="mt-5 grid gap-3 border-t border-gray-100 pt-4 dark:border-gray-700 sm:grid-cols-3">
+          <p className="text-sm text-gray-500 dark:text-gray-400">Member ID <span className="ml-1 font-semibold text-gray-800 dark:text-gray-100">{member.memberCode}</span></p>
+          <p className="text-sm text-gray-500 dark:text-gray-400">Joined <span className="ml-1 font-semibold text-gray-800 dark:text-gray-100">{displayDate(member.joiningDate || member.createdAt)}</span></p>
+          <p className="text-sm text-gray-500 dark:text-gray-400">Emergency contact <span className="ml-1 font-semibold text-gray-800 dark:text-gray-100">{member.emergencyContactName || '—'}{member.emergencyContactNumber ? ` · ${member.emergencyContactNumber}` : ''}</span></p>
+        </div>
+      </div>
+
+      <div className="grid gap-5 lg:grid-cols-2">
+        <SectionCard title="Current membership" icon={CalendarDays} action={<span className={`rounded-full px-2.5 py-1 text-xs font-semibold capitalize ${badgeClass[member.status] || badgeClass.pending}`}>{member.status}</span>}>
+          <dl className="grid grid-cols-2 gap-4">
+            <div><dt className="text-xs text-gray-500">Plan</dt><dd className="mt-1 font-semibold text-gray-900 dark:text-gray-100">{member.membershipPlanName || 'No plan assigned'}</dd></div>
+            <div><dt className="text-xs text-gray-500">Membership ID</dt><dd className="mt-1 font-mono text-sm text-gray-800 dark:text-gray-200">{member.memberCode}</dd></div>
+            <div><dt className="text-xs text-gray-500">Start date</dt><dd className="mt-1 text-sm text-gray-800 dark:text-gray-200">{displayDate(member.startDate)}</dd></div>
+            <div><dt className="text-xs text-gray-500">Expiry date</dt><dd className="mt-1 text-sm text-gray-800 dark:text-gray-200">{displayDate(member.endDate)}</dd></div>
+            <div className="col-span-2 rounded-xl bg-gray-50 p-3 dark:bg-gray-700/50"><dt className="text-xs text-gray-500">Remaining membership</dt><dd className="mt-1 text-lg font-bold text-gray-900 dark:text-gray-100">{remainingDays === null ? '—' : `${remainingDays} day${remainingDays === 1 ? '' : 's'}`}</dd></div>
+          </dl>
+        </SectionCard>
+        <SectionCard title="Quick actions" icon={CalendarCheck}>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <Link to={`/members/${id}/edit`} className="rounded-xl bg-gray-50 p-3 text-sm font-semibold text-gray-700 hover:bg-primary-50 dark:bg-gray-700/50 dark:text-gray-200 dark:hover:bg-gray-700"><Edit3 className="mb-2 h-4 w-4 text-primary-600" />Edit member</Link>
+            <Link to="/attendance" className="rounded-xl bg-gray-50 p-3 text-sm font-semibold text-gray-700 hover:bg-primary-50 dark:bg-gray-700/50 dark:text-gray-200 dark:hover:bg-gray-700"><CalendarCheck className="mb-2 h-4 w-4 text-primary-600" />Record attendance</Link>
+            <Link to="/payments" className="rounded-xl bg-gray-50 p-3 text-sm font-semibold text-gray-700 hover:bg-primary-50 dark:bg-gray-700/50 dark:text-gray-200 dark:hover:bg-gray-700"><CreditCard className="mb-2 h-4 w-4 text-primary-600" />Create payment</Link>
+          </div>
+        </SectionCard>
+      </div>
+
+      <SectionCard title="Membership history and renewals" icon={History}>
+        {memberships.length ? <div className="overflow-x-auto"><table className="w-full min-w-[600px] text-left text-sm"><thead className="text-xs uppercase text-gray-500"><tr><th className="pb-3 pr-4">Plan</th><th className="pb-3 pr-4">Start</th><th className="pb-3 pr-4">Expiry</th><th className="pb-3 pr-4">Price</th><th className="pb-3">Status</th></tr></thead><tbody className="divide-y divide-gray-100 dark:divide-gray-700">{memberships.map(item => <tr key={item.id}><td className="py-3 pr-4 font-medium text-gray-800 dark:text-gray-200">{item.membershipPlanName || 'Membership'}</td><td className="py-3 pr-4">{displayDate(item.startDate)}</td><td className="py-3 pr-4">{displayDate(item.endDate)}</td><td className="py-3 pr-4">{money(item.amount)}</td><td className="py-3 capitalize">{item.status}</td></tr>)}</tbody></table></div> : <EmptyRows>No membership history recorded.</EmptyRows>}
+      </SectionCard>
+
+      <div className="grid gap-5 lg:grid-cols-2">
+        <SectionCard title="Attendance history" icon={CalendarCheck}>
+          {attendance.length ? <div className="max-h-80 divide-y divide-gray-100 overflow-y-auto dark:divide-gray-700">{attendance.map(record => <div key={record.id} className="flex items-center justify-between gap-3 py-3 text-sm"><div><p className="font-medium text-gray-800 dark:text-gray-200">{displayDate(record.date)}</p><p className="text-xs text-gray-500">In {displayTime(record.checkIn)} · Out {displayTime(record.checkOut)}</p></div><span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold capitalize text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">{record.status || 'present'}</span></div>)}</div> : <EmptyRows>No attendance recorded.</EmptyRows>}
+        </SectionCard>
+        <SectionCard title="Payment history" icon={Wallet}>
+          {payments.length ? <div className="max-h-80 divide-y divide-gray-100 overflow-y-auto dark:divide-gray-700">{payments.map(payment => <div key={payment.id} className="flex items-center justify-between gap-3 py-3 text-sm"><div><p className="font-medium text-gray-800 dark:text-gray-200">{payment.description || 'Payment'}</p><p className="text-xs text-gray-500">{displayDate(payment.date)}</p></div><span className="font-semibold text-emerald-700 dark:text-emerald-300">{money(payment.amount)}</span></div>)}</div> : <EmptyRows>No payments recorded.</EmptyRows>}
+        </SectionCard>
+      </div>
+
+      <SectionCard title="Member change history" icon={History}>
+        {audit.length ? <div className="divide-y divide-gray-100 dark:divide-gray-700">{audit.map((entry, index) => <div key={`${entry.createdAt}-${index}`} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span className="font-medium capitalize text-gray-800 dark:text-gray-200">{entry.action.replaceAll('_', ' ')}</span><span className="text-gray-500">{new Date(entry.createdAt).toLocaleString()}</span></div>)}</div> : <EmptyRows>No changes recorded.</EmptyRows>}
+      </SectionCard>
+    </section>
+  );
+}

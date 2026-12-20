@@ -147,6 +147,28 @@ async function initDB() {
       status   TEXT DEFAULT 'present',
       UNIQUE(memberId, date)
     )`,
+    `CREATE TABLE IF NOT EXISTS gym_member_subscriptions (
+      id                 TEXT PRIMARY KEY,
+      memberId           TEXT NOT NULL,
+      membershipPlanId   TEXT DEFAULT '',
+      membershipPlanName TEXT DEFAULT '',
+      startDate          TEXT NOT NULL,
+      endDate            TEXT NOT NULL,
+      amount             REAL DEFAULT 0,
+      discount           REAL DEFAULT 0,
+      status             TEXT DEFAULT 'active',
+      createdAt          TEXT NOT NULL,
+      updatedAt          TEXT NOT NULL,
+      FOREIGN KEY (memberId) REFERENCES gym_members(id)
+    )`,
+    `CREATE TABLE IF NOT EXISTS gym_member_audit (
+      id        TEXT PRIMARY KEY,
+      memberId  TEXT NOT NULL,
+      action    TEXT NOT NULL,
+      changes   TEXT DEFAULT '{}',
+      createdAt TEXT NOT NULL,
+      FOREIGN KEY (memberId) REFERENCES gym_members(id)
+    )`,
 
     // Seed default settings
     `INSERT OR IGNORE INTO settings (key, value) VALUES ('app_pin', '')`,
@@ -161,8 +183,25 @@ async function initDB() {
   }
 
   const memberColumns = await db.execute('PRAGMA table_info(gym_members)');
-  if (!memberColumns.rows.some(column => column.name === 'qrToken')) {
-    await db.execute("ALTER TABLE gym_members ADD COLUMN qrToken TEXT DEFAULT ''");
+  const existingMemberColumns = new Set(memberColumns.rows.map(column => column.name));
+  const memberColumnMigrations = {
+    qrToken: "TEXT DEFAULT ''",
+    memberCode: "TEXT DEFAULT ''",
+    profilePhoto: "TEXT DEFAULT ''",
+    gender: "TEXT DEFAULT ''",
+    dateOfBirth: "TEXT DEFAULT ''",
+    emergencyContactName: "TEXT DEFAULT ''",
+    emergencyContactNumber: "TEXT DEFAULT ''",
+    address: "TEXT DEFAULT ''",
+    medicalNotes: "TEXT DEFAULT ''",
+    internalRemarks: "TEXT DEFAULT ''",
+    joiningDate: "TEXT DEFAULT ''",
+    deletedAt: 'TEXT',
+  };
+  for (const [column, definition] of Object.entries(memberColumnMigrations)) {
+    if (!existingMemberColumns.has(column)) {
+      await db.execute(`ALTER TABLE gym_members ADD COLUMN ${column} ${definition}`);
+    }
   }
   const membersWithoutQr = await db.execute("SELECT id FROM gym_members WHERE qrToken IS NULL OR qrToken = ''");
   for (const member of membersWithoutQr.rows) {
@@ -171,6 +210,45 @@ async function initDB() {
       args: [randomUUID(), member.id],
     });
   }
+  const membersWithoutCode = await db.execute("SELECT id FROM gym_members WHERE memberCode IS NULL OR memberCode = ''");
+  for (const member of membersWithoutCode.rows) {
+    await db.execute({
+      sql: 'UPDATE gym_members SET memberCode = ? WHERE id = ?',
+      args: [`GYM-${randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()}`, member.id],
+    });
+  }
+  await db.execute(`
+    UPDATE gym_members
+    SET emergencyContactNumber = emergencyContact
+    WHERE emergencyContactNumber = '' AND emergencyContact <> ''
+  `);
+  await db.execute(`
+    UPDATE gym_members
+    SET joiningDate = substr(createdAt, 1, 10)
+    WHERE joiningDate = '' AND createdAt IS NOT NULL AND createdAt <> ''
+  `);
+  const migrationNow = new Date().toISOString();
+  await db.execute({
+    sql: `
+    INSERT INTO gym_member_subscriptions
+      (id, memberId, membershipPlanId, membershipPlanName, startDate, endDate, amount, discount, status, createdAt, updatedAt)
+    SELECT lower(hex(randomblob(16))), m.id, m.membershipPlanId, COALESCE(p.name, ''),
+      COALESCE(NULLIF(m.startDate, ''), substr(COALESCE(m.createdAt, ''), 1, 10)),
+      m.endDate, COALESCE(p.price, 0), 0, m.status,
+      COALESCE(NULLIF(m.createdAt, ''), ?), COALESCE(NULLIF(m.updatedAt, ''), ?)
+    FROM gym_members m
+    LEFT JOIN gym_plans p ON p.id = m.membershipPlanId
+    WHERE (m.membershipPlanId <> '' OR m.startDate <> '' OR m.endDate <> '')
+      AND NOT EXISTS (
+        SELECT 1 FROM gym_member_subscriptions s WHERE s.memberId = m.id
+      )
+    `,
+    args: [migrationNow, migrationNow],
+  });
+  await db.execute('CREATE UNIQUE INDEX IF NOT EXISTS gym_members_code_idx ON gym_members(memberCode) WHERE memberCode <> \'\'');
+  await db.execute('CREATE INDEX IF NOT EXISTS gym_members_deleted_idx ON gym_members(deletedAt)');
+  await db.execute('CREATE INDEX IF NOT EXISTS gym_member_subscriptions_member_idx ON gym_member_subscriptions(memberId, startDate DESC)');
+  await db.execute('CREATE INDEX IF NOT EXISTS gym_member_audit_member_idx ON gym_member_audit(memberId, createdAt DESC)');
   await db.execute('CREATE UNIQUE INDEX IF NOT EXISTS gym_members_qr_token_idx ON gym_members(qrToken)');
 
   console.log('✅ Gym database initialized');

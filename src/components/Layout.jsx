@@ -49,6 +49,9 @@ const navigation = [
 
 const routeLabels = {
   members: 'Members',
+  new: 'Add member',
+  edit: 'Edit member',
+  renew: 'Renew membership',
   attendance: 'Attendance',
   plans: 'Membership plans',
   trainers: 'Trainers',
@@ -121,9 +124,13 @@ export default function Layout() {
     window.location.href = '/';
   };
 
+  const breadcrumbSegments = location.pathname.split('/').filter(Boolean);
   const breadcrumbs = location.pathname === '/'
     ? ['Dashboard']
-    : location.pathname.split('/').filter(Boolean).map(segment => routeLabels[segment] || segment);
+    : breadcrumbSegments.map((segment, index) => {
+      if (breadcrumbSegments[0] === 'members' && index === 1 && segment !== 'new') return 'Member profile';
+      return routeLabels[segment] || segment;
+    });
 
   return (
     <div className="flex h-screen bg-gray-50 transition-colors dark:bg-gray-900">

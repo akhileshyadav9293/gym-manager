@@ -35,12 +35,30 @@ const del  = (path)        => request('DELETE', path);
 
 export const apiGetGymResource = (resource) =>
   get(`/gym/${encodeURIComponent(resource)}`);
+export const apiGetGymDashboard = (date) =>
+  get(`/gym/dashboard?date=${encodeURIComponent(date)}`);
 export const apiAddGymResource = (resource, data) =>
   post(`/gym/${encodeURIComponent(resource)}`, data);
 export const apiUpdateGymResource = (resource, data) =>
   put(`/gym/${encodeURIComponent(resource)}/${encodeURIComponent(data.id)}`, data);
 export const apiDeleteGymResource = (resource, id) =>
   del(`/gym/${encodeURIComponent(resource)}/${encodeURIComponent(id)}`);
+export const apiGetGymMembers = (params) =>
+  get(`/gym/members?${new URLSearchParams(params)}`);
+export const apiGetGymMemberStats = () =>
+  get('/gym/members/stats');
+export const apiGetGymMember = (id) =>
+  get(`/gym/members/${encodeURIComponent(id)}`);
+export const apiCreateGymMember = (data) =>
+  post('/gym/members', data);
+export const apiUpdateGymMember = (id, data) =>
+  patch(`/gym/members/${encodeURIComponent(id)}`, data);
+export const apiChangeGymMemberStatus = (id, status) =>
+  patch(`/gym/members/${encodeURIComponent(id)}/status`, { status });
+export const apiArchiveGymMember = (id) =>
+  del(`/gym/members/${encodeURIComponent(id)}`);
+export const apiRenewGymMember = (id, data) =>
+  post(`/gym/members/${encodeURIComponent(id)}/renew`, data);
 export const apiGetAttendance = (date) =>
   get(`/gym/attendance?date=${encodeURIComponent(date)}`);
 export const apiCheckInMember = (memberId, date) =>
