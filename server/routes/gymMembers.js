@@ -2,6 +2,13 @@ const express = require('express');
 const { randomUUID } = require('crypto');
 const { db, toArr } = require('../db/database');
 const { getMembershipStatus, membershipStatusSql } = require('../lib/gymMembers');
+const {
+  addDuration,
+  calculateAmounts,
+  createMemberSubscription,
+  MembershipError,
+  serializeSubscription,
+} = require('../lib/gymMemberships');
 
 const router = express.Router();
 const now = () => new Date().toISOString();
@@ -26,12 +33,6 @@ function isValidDate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(`${value}T00:00:00.000Z`);
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
-}
-
-function addDays(date, days) {
-  const result = new Date(`${date}T00:00:00.000Z`);
-  result.setUTCDate(result.getUTCDate() + Math.max(1, days) - 1);
-  return result.toISOString().slice(0, 10);
 }
 
 function validateProfile(body, creating = false) {
@@ -73,7 +74,8 @@ function auditStatement(memberId, action, changes) {
 async function findMember(id) {
   const result = await db.execute({
     sql: `SELECT m.*, p.name AS membershipPlanName,
-            ${membershipStatusSql('m')} AS membershipStatus
+            ${membershipStatusSql('m')} AS membershipStatus,
+            ${membershipStatusSql('m')} AS effectiveMembershipStatus
           FROM gym_members m
           LEFT JOIN gym_plans p ON p.id = m.membershipPlanId
           WHERE m.id = ? AND m.deletedAt IS NULL`,
@@ -95,7 +97,8 @@ router.get('/', async (req, res) => {
     const paginated = options.some(key => req.query[key] !== undefined);
     if (!paginated) {
       const result = await db.execute({
-        sql: `SELECT m.*, p.name AS membershipPlanName
+        sql: `SELECT m.*, p.name AS membershipPlanName,
+                ${membershipStatusSql('m')} AS effectiveMembershipStatus
               FROM gym_members m LEFT JOIN gym_plans p ON p.id = m.membershipPlanId
               WHERE m.deletedAt IS NULL ORDER BY m.createdAt DESC`,
       });
@@ -163,7 +166,8 @@ router.get('/', async (req, res) => {
       db.execute({ sql: `SELECT COUNT(*) AS total FROM gym_members m WHERE ${where}`, args }),
       db.execute({
         sql: `SELECT m.*, p.name AS membershipPlanName,
-                ${membershipStatusSql('m')} AS membershipStatus
+                ${membershipStatusSql('m')} AS membershipStatus,
+                ${membershipStatusSql('m')} AS effectiveMembershipStatus
               FROM gym_members m LEFT JOIN gym_plans p ON p.id = m.membershipPlanId
               WHERE ${where}
               ORDER BY ${sortColumns[sortBy]} ${sortOrder}, m.id ASC
@@ -180,7 +184,7 @@ router.get('/', async (req, res) => {
       totalPages: Math.ceil(total / pageSize),
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err instanceof MembershipError ? err.status : 500).json({ error: err.message });
   }
 });
 
@@ -215,13 +219,22 @@ router.post('/', async (req, res) => {
   if (!isValidDate(joiningDate)) return res.status(400).json({ error: 'Joining date must be valid' });
   try {
     const planResult = await db.execute({
-      sql: 'SELECT id, name, price, durationDays, active FROM gym_plans WHERE id = ?',
+      sql: 'SELECT * FROM gym_plans WHERE id = ? AND deletedAt IS NULL',
       args: [membershipPlanId],
     });
     const plan = toArr(planResult.rows)[0];
     if (!plan || !Number(plan.active)) return res.status(400).json({ error: 'Select an active membership plan' });
-    const endDate = String(req.body.endDate || addDays(startDate, Number(plan.durationDays) || 30));
-    if (!isValidDate(endDate) || endDate < startDate) return res.status(400).json({ error: 'Membership end date must be on or after its start date' });
+    const endDate = addDuration(startDate, plan.durationType || 'days', Number(plan.durationValue || plan.durationDays) || 30);
+    const pricing = calculateAmounts(plan);
+    const subscriptionStatus = requestedStatus === 'suspended'
+      ? 'suspended'
+      : startDate > today() || (plan.activationPolicy === 'paid_only' && pricing.finalAmount > 0)
+        ? 'pending'
+        : requestedStatus;
+    const pendingReason = subscriptionStatus !== 'pending'
+      ? ''
+      : requestedStatus === 'pending' ? 'manual'
+        : startDate > today() ? 'scheduled' : 'payment';
 
     const memberId = randomUUID();
     const memberCode = `GYM-${randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()}`;
@@ -235,7 +248,7 @@ router.post('/', async (req, res) => {
       startDate,
       endDate,
       joiningDate,
-      status: requestedStatus,
+      status: subscriptionStatus,
       emergencyContact: validated.data.emergencyContactNumber || '',
       qrToken,
       createdAt,
@@ -256,15 +269,34 @@ router.post('/', async (req, res) => {
       ],
     }, {
       sql: `INSERT INTO gym_member_subscriptions
-        (id, memberId, membershipPlanId, membershipPlanName, startDate, endDate, amount, discount, status, createdAt, updatedAt)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
-      args: [randomUUID(), memberId, plan.id, plan.name, startDate, endDate, Number(plan.price) || 0, requestedStatus, createdAt, createdAt],
+        (id, memberId, membershipPlanId, membershipPlanName, startDate, endDate, amount, discount, status,
+         baseAmount, discountAmount, taxAmount, finalAmount, paidAmount, paymentStatus, subscriptionStatus,
+         pendingReason, taxRate, taxInclusive, activationPolicy, gracePeriodDays, planSnapshot, paymentId, createdAt, updatedAt)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'unpaid', ?, ?, ?, ?, ?, ?, ?, '', ?, ?)`,
+      args: [
+        randomUUID(), memberId, plan.id, plan.name, startDate, endDate, pricing.baseAmount,
+        pricing.discountAmount, subscriptionStatus, pricing.baseAmount, pricing.discountAmount, pricing.taxAmount,
+        pricing.finalAmount, subscriptionStatus, pendingReason, pricing.taxRate, pricing.taxInclusive ? 1 : 0,
+        plan.activationPolicy || 'immediate', Number(plan.gracePeriodDays || 0),
+        JSON.stringify({
+          name: plan.name,
+          code: plan.code,
+          category: plan.category,
+          durationType: plan.durationType || 'days',
+          durationValue: Number(plan.durationValue || plan.durationDays) || 30,
+          description: plan.description,
+          gracePeriodDays: Number(plan.gracePeriodDays || 0),
+          benefits: JSON.parse(plan.benefits || '[]'),
+          ...pricing,
+        }),
+        createdAt, createdAt,
+      ],
     }, auditStatement(memberId, 'created', ['member', 'membership'])];
     await db.batch(statements, 'write');
     const created = await findMember(memberId);
     res.status(201).json(withEffectiveStatus(created));
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err instanceof MembershipError ? err.status : 500).json({ error: err.message });
   }
 });
 
@@ -292,7 +324,7 @@ router.get('/:id', async (req, res) => {
     ]);
     res.json({
       member: withEffectiveStatus(member),
-      memberships: toArr(membershipResult.rows),
+      memberships: toArr(membershipResult.rows).map(serializeSubscription),
       payments: toArr(paymentResult.rows),
       attendance: toArr(attendanceResult.rows),
       audit: toArr(auditResult.rows),
@@ -348,6 +380,24 @@ router.patch('/:id/status', async (req, res) => {
         sql: 'UPDATE gym_members SET status = ?, updatedAt = ? WHERE id = ? AND deletedAt IS NULL',
         args: [status, updatedAt, member.id],
       },
+      {
+        sql: `UPDATE gym_member_subscriptions
+              SET subscriptionStatus = CASE
+                    WHEN ? = 'active' AND activationPolicy = 'paid_only' AND paymentStatus <> 'paid' THEN 'pending'
+                    ELSE ? END,
+                  pendingReason = CASE
+                    WHEN ? = 'pending' THEN 'manual'
+                    WHEN ? = 'active' AND activationPolicy = 'paid_only' AND paymentStatus <> 'paid' THEN 'payment'
+                    ELSE '' END,
+                  status = CASE
+                    WHEN ? = 'active' AND activationPolicy = 'paid_only' AND paymentStatus <> 'paid' THEN 'pending'
+                    ELSE ? END,
+                  updatedAt = ?
+              WHERE memberId = ? AND subscriptionStatus IN ('active', 'pending', 'suspended')
+                AND startDate <= DATE('now')
+                AND DATE(endDate, '+' || COALESCE(gracePeriodDays, 0) || ' days') >= DATE('now')`,
+        args: [status, status, status, status, status, status, updatedAt, member.id],
+      },
       auditStatement(member.id, 'status_changed', { from: member.status, to: status }),
     ], 'write');
     res.json(withEffectiveStatus(await findMember(member.id)));
@@ -382,69 +432,25 @@ router.get('/:id/memberships', async (req, res) => {
       sql: 'SELECT * FROM gym_member_subscriptions WHERE memberId = ? ORDER BY startDate DESC, createdAt DESC',
       args: [member.id],
     });
-    res.json(toArr(result.rows));
+    res.json(toArr(result.rows).map(serializeSubscription));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
 router.post('/:id/renew', async (req, res) => {
-  const membershipPlanId = String(req.body.membershipPlanId || '');
-  const startDate = String(req.body.startDate || '');
-  const discount = Number(req.body.discount || 0);
-  if (!membershipPlanId) return res.status(400).json({ error: 'Membership plan is required' });
-  if (!isValidDate(startDate)) return res.status(400).json({ error: 'Renewal start date must be valid' });
-  if (!Number.isFinite(discount) || discount < 0) return res.status(400).json({ error: 'Discount must be a non-negative amount' });
   try {
-    const member = await findMember(req.params.id);
-    if (!member) return res.status(404).json({ error: 'Member not found' });
-    const planResult = await db.execute({
-      sql: 'SELECT id, name, price, durationDays, active FROM gym_plans WHERE id = ?',
-      args: [membershipPlanId],
-    });
-    const plan = toArr(planResult.rows)[0];
-    if (!plan || !Number(plan.active)) return res.status(400).json({ error: 'Select an active membership plan' });
-    const price = Number(plan.price) || 0;
-    if (discount > price) return res.status(400).json({ error: 'Discount cannot exceed the membership price' });
-    const endDate = String(req.body.endDate || addDays(startDate, Number(plan.durationDays) || 30));
-    if (!isValidDate(endDate) || endDate < startDate) return res.status(400).json({ error: 'Membership end date must be on or after its start date' });
-
-    const createdAt = now();
-    const subscriptionId = randomUUID();
-    const paymentId = randomUUID();
-    const amount = Math.round((price - discount) * 100) / 100;
-    await db.batch([
-      {
-        sql: `UPDATE gym_member_subscriptions SET status = 'expired', updatedAt = ?
-          WHERE memberId = ? AND status = 'active'`,
-        args: [createdAt, member.id],
-      },
-      {
-        sql: `INSERT INTO gym_member_subscriptions
-          (id, memberId, membershipPlanId, membershipPlanName, startDate, endDate, amount, discount, status, createdAt, updatedAt)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
-        args: [subscriptionId, member.id, plan.id, plan.name, startDate, endDate, price, discount, createdAt, createdAt],
-      },
-      {
-        sql: `UPDATE gym_members
-          SET membershipPlanId = ?, startDate = ?, endDate = ?, status = 'active', updatedAt = ?
-          WHERE id = ? AND deletedAt IS NULL`,
-        args: [plan.id, startDate, endDate, createdAt, member.id],
-      },
-      {
-        sql: `INSERT INTO payments (id, customerId, amount, date, description, createdAt)
-          VALUES (?, ?, ?, ?, ?, ?)`,
-        args: [paymentId, member.id, amount, createdAt, `Membership renewal: ${plan.name}`, createdAt],
-      },
-      auditStatement(member.id, 'membership_renewed', { membershipPlanId: plan.id, startDate, endDate, amount, discount }),
-    ], 'write');
+    const membership = await createMemberSubscription(req.params.id, {
+      ...req.body,
+      additionalDiscount: req.body.additionalDiscount ?? req.body.discount,
+    }, true);
     res.status(201).json({
-      member: withEffectiveStatus(await findMember(member.id)),
-      membership: { id: subscriptionId, membershipPlanId: plan.id, membershipPlanName: plan.name, startDate, endDate, amount: price, discount, status: 'active' },
-      payment: { id: paymentId, customerId: member.id, amount, date: createdAt, description: `Membership renewal: ${plan.name}` },
+      member: withEffectiveStatus(await findMember(req.params.id)),
+      membership: membership.subscription,
+      payment: membership.payment,
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err instanceof MembershipError ? err.status : 500).json({ error: err.message });
   }
 });
 

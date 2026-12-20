@@ -35,6 +35,39 @@ test('member registration, filtering, profile, renewal, status, attendance, and 
     sql: `INSERT INTO gym_members (id, name, createdAt, updatedAt)
       VALUES ('legacy-member', 'Legacy Member', '2020-01-01', '2020-01-01')`,
   });
+  await db.execute(`CREATE TABLE gym_plans (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    durationDays INTEGER DEFAULT 30,
+    price REAL DEFAULT 0,
+    description TEXT DEFAULT '',
+    active INTEGER DEFAULT 1,
+    createdAt TEXT,
+    updatedAt TEXT
+  )`);
+  await db.execute({
+    sql: `INSERT INTO gym_plans (id, name, durationDays, price, active, createdAt, updatedAt)
+      VALUES ('legacy-plan', 'Legacy Monthly', 30, 500, 1, '2020-01-01', '2020-01-01')`,
+  });
+  await db.execute(`CREATE TABLE gym_member_subscriptions (
+    id TEXT PRIMARY KEY,
+    memberId TEXT NOT NULL,
+    membershipPlanId TEXT DEFAULT '',
+    membershipPlanName TEXT DEFAULT '',
+    startDate TEXT NOT NULL,
+    endDate TEXT NOT NULL,
+    amount REAL DEFAULT 0,
+    discount REAL DEFAULT 0,
+    status TEXT DEFAULT 'active',
+    createdAt TEXT NOT NULL,
+    updatedAt TEXT NOT NULL,
+    FOREIGN KEY (memberId) REFERENCES gym_members(id)
+  )`);
+  await db.execute({
+    sql: `INSERT INTO gym_member_subscriptions
+      (id, memberId, membershipPlanId, membershipPlanName, startDate, endDate, amount, discount, status, createdAt, updatedAt)
+      VALUES ('legacy-subscription', 'legacy-member', 'legacy-plan', 'Legacy Monthly', '2020-01-01', '2020-01-30', 500, 50, 'active', '2020-01-01', '2020-01-01')`,
+  });
   await db.execute(`CREATE TABLE gym_attendance (
     id TEXT PRIMARY KEY,
     memberId TEXT NOT NULL,
@@ -55,6 +88,23 @@ test('member registration, filtering, profile, renewal, status, attendance, and 
              ('legacy-open-new', 'legacy-member', '2020-01-03', '2020-01-03T10:00:00.000Z', '', 'present')`,
   });
   await initDB();
+  const migratedPlan = await db.execute("SELECT basePrice, durationType, durationValue FROM gym_plans WHERE id = 'legacy-plan'");
+  assert.deepEqual({
+    basePrice: migratedPlan.rows[0].basePrice,
+    durationType: migratedPlan.rows[0].durationType,
+    durationValue: migratedPlan.rows[0].durationValue,
+  }, { basePrice: 500, durationType: 'days', durationValue: 30 });
+  const migratedSubscription = await db.execute(`
+    SELECT baseAmount, discountAmount, finalAmount, paidAmount, paymentStatus
+    FROM gym_member_subscriptions WHERE id = 'legacy-subscription'
+  `);
+  assert.deepEqual({
+    baseAmount: migratedSubscription.rows[0].baseAmount,
+    discountAmount: migratedSubscription.rows[0].discountAmount,
+    finalAmount: migratedSubscription.rows[0].finalAmount,
+    paidAmount: migratedSubscription.rows[0].paidAmount,
+    paymentStatus: migratedSubscription.rows[0].paymentStatus,
+  }, { baseAmount: 500, discountAmount: 50, finalAmount: 450, paidAmount: 0, paymentStatus: 'unpaid' });
   const migratedVisit = await db.execute({
     sql: "SELECT * FROM gym_attendance WHERE id = 'legacy-visit'",
   });
@@ -100,6 +150,109 @@ test('member registration, filtering, profile, renewal, status, attendance, and 
     args: [planId, 'Monthly', 30, 500, new Date().toISOString(), new Date().toISOString()],
   });
 
+  const managedPlan = await request('/membership-plans', 'POST', {
+    name: 'Quarterly Plus',
+    code: 'QUARTERLY-PLUS',
+    category: 'premium',
+    durationType: 'months',
+    durationValue: 3,
+    basePrice: 1000,
+    discountType: 'percentage',
+    discountValue: 10,
+    taxRate: 18,
+    taxInclusive: false,
+    benefits: [{ name: 'Group classes', included: true, usageLimit: 12 }],
+    maxMembers: 1,
+    allowRenewal: true,
+    activationPolicy: 'paid_only',
+  });
+  assert.equal(managedPlan.status, 201);
+  const managedPlanId = managedPlan.json.id;
+  assert.equal(managedPlan.json.durationDays, 90);
+  assert.equal(managedPlan.json.benefits[0].name, 'Group classes');
+  const pricingPreview = await request(`/membership-plans/${managedPlanId}`);
+  assert.deepEqual(pricingPreview.json.pricing, {
+    baseAmount: 1000,
+    discountAmount: 100,
+    taxAmount: 162,
+    finalAmount: 1062,
+    taxRate: 18,
+    taxInclusive: false,
+  });
+  assert.equal((await request('/membership-plans', 'POST', {
+    name: 'Invalid discount',
+    durationType: 'days',
+    durationValue: 30,
+    basePrice: 10,
+    discountType: 'fixed',
+    discountValue: 11,
+  })).status, 400);
+  const planUpdate = await request(`/membership-plans/${managedPlanId}`, 'PATCH', { description: 'Updated package' });
+  assert.equal(planUpdate.status, 200);
+  assert.equal(planUpdate.json.description, 'Updated package');
+  const duplicatePlan = await request(`/membership-plans/${managedPlanId}/duplicate`, 'POST', {});
+  assert.equal(duplicatePlan.status, 201);
+  assert.notEqual(duplicatePlan.json.id, managedPlanId);
+  assert.notEqual(duplicatePlan.json.code, managedPlan.json.code);
+  assert.equal((await request(`/membership-plans/${duplicatePlan.json.id}/status`, 'PATCH', { status: 'inactive' })).json.active, 0);
+  assert.equal((await request(`/membership-plans/${duplicatePlan.json.id}/status`, 'PATCH', { status: 'active' })).json.active, 1);
+  const managedPlanPage = await request('/membership-plans?page=1&pageSize=10&search=QUARTERLY-PLUS&sortBy=name&sortOrder=asc');
+  assert.equal(managedPlanPage.json.total, 1);
+  assert.equal(managedPlanPage.json.items[0].id, managedPlanId);
+
+  const assignmentMember = await request('/members', 'POST', {
+    name: 'Plan Assignment Member',
+    phone: '+91 9876543211',
+    membershipPlanId: planId,
+    startDate: shiftDate(-100),
+    joiningDate: shiftDate(-100),
+  });
+  assert.equal(assignmentMember.status, 201, JSON.stringify(assignmentMember.json));
+  const unpaidAssignment = await request(`/members/${assignmentMember.json.id}/memberships`, 'POST', {
+    membershipPlanId: managedPlanId,
+    startDate: shiftDate(0),
+    amountPaid: 0,
+  });
+  assert.equal(unpaidAssignment.status, 201);
+  assert.equal(unpaidAssignment.json.subscription.endDate, shiftDate(89));
+  assert.equal(unpaidAssignment.json.subscription.paymentStatus, 'unpaid');
+  assert.equal(unpaidAssignment.json.subscription.subscriptionStatus, 'pending');
+  assert.equal((await request('/attendance/check-in', 'POST', { memberId: assignmentMember.json.id })).status, 409);
+  const partialMembershipPayment = await request(`/memberships/${unpaidAssignment.json.subscription.id}/payments`, 'POST', { amount: 500 });
+  assert.equal(partialMembershipPayment.status, 201);
+  assert.equal(partialMembershipPayment.json.paymentStatus, 'partial');
+  assert.equal(partialMembershipPayment.json.subscriptionStatus, 'pending');
+  const finalMembershipPayment = await request(`/memberships/${unpaidAssignment.json.subscription.id}/payments`, 'POST', { amount: 562 });
+  assert.equal(finalMembershipPayment.status, 201, JSON.stringify(finalMembershipPayment.json));
+  assert.equal(finalMembershipPayment.json.paymentStatus, 'paid');
+  assert.equal(finalMembershipPayment.json.subscriptionStatus, 'active');
+  assert.equal((await request('/attendance/check-in', 'POST', { memberId: assignmentMember.json.id })).status, 201);
+  const capacityMember = await request('/members', 'POST', {
+    name: 'Capacity Member',
+    phone: '+91 9876543299',
+    membershipPlanId: planId,
+    startDate: shiftDate(-60),
+    endDate: shiftDate(-30),
+    joiningDate: shiftDate(-60),
+  });
+  assert.equal(capacityMember.status, 201);
+  assert.equal((await request(`/members/${capacityMember.json.id}/memberships`, 'POST', {
+    membershipPlanId: managedPlanId,
+    startDate: shiftDate(0),
+  })).status, 409);
+  assert.equal((await request(`/members/${capacityMember.json.id}`, 'DELETE')).status, 200);
+  assert.equal((await request(`/members/${assignmentMember.json.id}/memberships/renew`, 'POST', {
+    membershipPlanId: managedPlanId,
+    startDate: shiftDate(0),
+  })).status, 409);
+  assert.equal((await request(`/membership-plans/${managedPlanId}/status`, 'PATCH', { status: 'inactive' })).json.active, 0);
+  const retainedSubscription = await request(`/memberships/${unpaidAssignment.json.subscription.id}`);
+  assert.equal(retainedSubscription.json.planSnapshot.name, 'Quarterly Plus');
+  assert.equal(retainedSubscription.json.finalAmount, 1062);
+  assert.equal((await request(`/membership-plans/${managedPlanId}`, 'DELETE')).status, 200);
+  assert.equal((await request(`/membership-plans/${managedPlanId}`)).status, 404);
+  assert.equal((await request(`/members/${assignmentMember.json.id}/memberships`)).json.length, 2);
+
   const created = await request('/members', 'POST', {
     name: 'Test Member',
     phone: '+91 9876543210',
@@ -109,7 +262,7 @@ test('member registration, filtering, profile, renewal, status, attendance, and 
     endDate: shiftDate(60),
     joiningDate: shiftDate(-1),
   });
-  assert.equal(created.status, 201);
+  assert.equal(created.status, 201, JSON.stringify(created.json));
   assert.match(created.json.memberCode, /^GYM-[A-F0-9]{12}$/);
   assert.equal(created.json.status, 'active');
   const memberId = created.json.id;
@@ -141,15 +294,17 @@ test('member registration, filtering, profile, renewal, status, attendance, and 
 
   const renewed = await request(`/members/${memberId}/renew`, 'POST', {
     membershipPlanId: planId,
-    startDate: shiftDate(0),
-    discount: 50,
+    startDate: shiftDate(29),
+    additionalDiscount: 50,
+    amountPaid: 450,
   });
-  assert.equal(renewed.status, 201);
+  assert.equal(renewed.status, 201, JSON.stringify(renewed.json));
   assert.equal(renewed.json.payment.amount, 450);
   assert.equal(renewed.json.member.status, 'active');
   const renewedProfile = await request(`/members/${memberId}`);
   assert.equal(renewedProfile.json.memberships.length, 2);
-  assert.equal(renewedProfile.json.memberships.filter(item => item.status === 'expired').length, 1);
+  assert.equal(renewedProfile.json.memberships.filter(item => item.status === 'active').length, 1);
+  assert.equal(renewedProfile.json.memberships.filter(item => item.status === 'pending').length, 1);
   assert.equal(renewedProfile.json.payments.length, 1);
 
   const missingMemberCheckIn = await request('/attendance/check-in', 'POST', { memberId: 'missing-member' });
@@ -226,19 +381,19 @@ test('member registration, filtering, profile, renewal, status, attendance, and 
     monthlyExpenses: dashboard.json.monthlyExpenses,
     netBalance: dashboard.json.netBalance,
   }, {
-    activeMembers: 1,
-    totalMembers: 1,
-    todayVisits: 1,
+    activeMembers: 2,
+    totalMembers: 2,
+    todayVisits: 2,
     membersNotCheckedIn: 0,
     activeTrainers: 1,
     classesScheduledToday: 1,
     needsMaintenance: 2,
     damagedOrUnavailable: 1,
-    monthlyCollections: 450,
+    monthlyCollections: 1512,
     monthlyExpenses: 125,
-    netBalance: 325,
+    netBalance: 1387,
   });
-  assert.equal(dashboard.json.recentVisits[0].memberCode, created.json.memberCode);
+  assert.ok(dashboard.json.recentVisits.some(visit => visit.memberCode === created.json.memberCode));
   assert.equal((await request('/dashboard?date=not-a-date')).status, 400);
   assert.equal((await request('/dashboard?date=2026-02-31')).status, 400);
 
@@ -295,18 +450,18 @@ test('member registration, filtering, profile, renewal, status, attendance, and 
   const attendanceStats = await request(`/attendance/stats?date=${shiftDate(0)}`);
   assert.deepEqual(attendanceStats.json, {
     date: shiftDate(0),
-    todaysCheckIns: 4,
-    currentlyInside: 1,
+    todaysCheckIns: 5,
+    currentlyInside: 2,
     membersNotCheckedIn: 0,
-    totalVisitsThisMonth: 4,
+    totalVisitsThisMonth: 5,
   });
   await db.execute({
     sql: 'UPDATE gym_attendance SET checkIn = ? WHERE id = ?',
     args: [`${shiftDate(0)}T18:30:00.000Z`, checkedIn.json.attendance.id],
   });
   const reports = await request(`/attendance/reports?from=${shiftDate(0)}&to=${shiftDate(0)}&timezoneOffsetMinutes=-330`);
-  assert.equal(reports.json.totalVisits, 4);
-  assert.equal(reports.json.averageDailyVisits, 4);
+  assert.equal(reports.json.totalVisits, 5);
+  assert.equal(reports.json.averageDailyVisits, 5);
   assert.equal(reports.json.mostFrequentVisitors[0].visits, 3);
   assert.ok(reports.json.peakHours.some(period => period.hour === 0));
   const csvResponse = await fetch(`${baseUrl}/attendance/history/export?from=${shiftDate(0)}&to=${shiftDate(0)}&memberId=${memberId}`);
@@ -348,8 +503,8 @@ test('member registration, filtering, profile, renewal, status, attendance, and 
     suspendedMembers: stats.json.suspendedMembers,
     pendingMembers: stats.json.pendingMembers,
   }, {
-    totalMembers: 4,
-    activeMembers: 2,
+    totalMembers: 5,
+    activeMembers: 3,
     expiredMembers: 1,
     suspendedMembers: 0,
     pendingMembers: 1,
@@ -358,6 +513,6 @@ test('member registration, filtering, profile, renewal, status, attendance, and 
   const archived = await request(`/members/${expired.json.id}`, 'DELETE');
   assert.equal(archived.status, 200);
   assert.equal((await request(`/members/${expired.json.id}`)).status, 404);
-  assert.equal((await request('/members?page=1&pageSize=10')).json.total, 3);
+  assert.equal((await request('/members?page=1&pageSize=10')).json.total, 4);
   assert.ok(Array.isArray((await request('/members')).json));
 });

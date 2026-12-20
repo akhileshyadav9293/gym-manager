@@ -159,6 +159,7 @@ router.get('/dashboard', async (req, res) => {
 });
 
 router.use('/attendance', require('./gymAttendance'));
+router.use(require('./gymMembershipPlans'));
 router.use('/members', require('./gymMembers'));
 
 router.get('/:resource', async (req, res) => {
@@ -166,7 +167,11 @@ router.get('/:resource', async (req, res) => {
   if (!resource) return res.status(404).json({ error: 'Gym resource not found' });
 
   try {
-    const result = await db.execute(`SELECT * FROM ${resource.table} ORDER BY createdAt DESC`);
+    const result = await db.execute(
+      resource.table === 'gym_plans'
+        ? `SELECT * FROM ${resource.table} WHERE deletedAt IS NULL ORDER BY createdAt DESC`
+        : `SELECT * FROM ${resource.table} ORDER BY createdAt DESC`,
+    );
     const records = toArr(result.rows);
     if (resource.table === 'gym_members') {
       for (const record of records) delete record.qrToken;
@@ -180,6 +185,7 @@ router.get('/:resource', async (req, res) => {
 router.post('/:resource', async (req, res) => {
   const resource = getResource(req.params.resource);
   if (!resource) return res.status(404).json({ error: 'Gym resource not found' });
+  if (req.params.resource === 'plans') return res.status(405).json({ error: 'Use the membership plans API to create plans' });
   if (!hasRequiredFields(resource, req.body)) {
     return res.status(400).json({ error: 'Name is required' });
   }
@@ -206,6 +212,7 @@ router.post('/:resource', async (req, res) => {
 router.put('/:resource/:id', async (req, res) => {
   const resource = getResource(req.params.resource);
   if (!resource) return res.status(404).json({ error: 'Gym resource not found' });
+  if (req.params.resource === 'plans') return res.status(405).json({ error: 'Use the membership plans API to update plans' });
   if (!hasRequiredFields(resource, req.body)) {
     return res.status(400).json({ error: 'Name is required' });
   }
@@ -232,6 +239,7 @@ router.put('/:resource/:id', async (req, res) => {
 router.delete('/:resource/:id', async (req, res) => {
   const resource = getResource(req.params.resource);
   if (!resource) return res.status(404).json({ error: 'Gym resource not found' });
+  if (req.params.resource === 'plans') return res.status(405).json({ error: 'Use the membership plans API to archive plans' });
 
   try {
     for (const reference of resource.usageChecks || []) {

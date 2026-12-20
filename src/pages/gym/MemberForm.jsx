@@ -5,7 +5,7 @@ import { useForm, useWatch } from 'react-hook-form';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { z } from 'zod';
 import { apiCreateGymMember, apiGetGymMember, apiGetGymResource, apiUpdateGymMember } from '../../lib/api';
-import { localDate } from '../../lib/dates';
+import { localDate, membershipExpiryDate } from '../../lib/dates';
 
 const isValidDate = value => {
   if (!value) return false;
@@ -126,9 +126,8 @@ export default function MemberForm() {
 
   useEffect(() => {
     if (!selectedPlan || !isValidDate(startDate)) return;
-    const expiry = new Date(`${startDate}T00:00:00`);
-    expiry.setDate(expiry.getDate() + Math.max(1, Number(selectedPlan.durationDays) || 30) - 1);
-    setValue('endDate', `${expiry.getFullYear()}-${String(expiry.getMonth() + 1).padStart(2, '0')}-${String(expiry.getDate()).padStart(2, '0')}`);
+    const expiry = membershipExpiryDate(startDate, selectedPlan);
+    if (expiry) setValue('endDate', expiry);
   }, [selectedPlan, startDate, setValue]);
 
   const submit = async values => {

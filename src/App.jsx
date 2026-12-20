@@ -9,9 +9,13 @@ import GymDashboard from './pages/gym/GymDashboard';
 import MemberDetails from './pages/gym/MemberDetails';
 import MemberForm from './pages/gym/MemberForm';
 import MemberRenewal from './pages/gym/MemberRenewal';
+import MemberMembershipForm from './pages/gym/MemberMembershipForm';
 import AttendanceHistory from './pages/gym/AttendanceHistory';
 import AttendanceReports from './pages/gym/AttendanceReports';
 import Members from './pages/gym/Members';
+import MembershipPlanDetails from './pages/gym/MembershipPlanDetails';
+import MembershipPlanForm from './pages/gym/MembershipPlanForm';
+import MembershipPlans from './pages/gym/MembershipPlans';
 import Payments from './pages/gym/Payments';
 import Reports from './pages/gym/Reports';
 import ResourceManager from './pages/gym/ResourceManager';
@@ -53,11 +57,15 @@ function App() {
           <Route path="members/new" element={<MemberForm />} />
           <Route path="members/:id/edit" element={<MemberForm />} />
           <Route path="members/:id/renew" element={<MemberRenewal />} />
+          <Route path="members/:id/memberships/new" element={<MemberMembershipForm />} />
           <Route path="members/:id" element={<MemberDetails />} />
           <Route path="attendance" element={<Attendance />} />
           <Route path="attendance/history" element={<AttendanceHistory />} />
           <Route path="attendance/reports" element={<AttendanceReports />} />
-          <Route path="plans" element={<ResourceManager resource="plans" />} />
+          <Route path="plans" element={<MembershipPlans />} />
+          <Route path="plans/new" element={<MembershipPlanForm />} />
+          <Route path="plans/:id/edit" element={<MembershipPlanForm />} />
+          <Route path="plans/:id" element={<MembershipPlanDetails />} />
           <Route path="trainers" element={<ResourceManager resource="trainers" />} />
           <Route path="classes" element={<ResourceManager resource="classes" />} />
           <Route path="equipment" element={<ResourceManager resource="equipment" />} />

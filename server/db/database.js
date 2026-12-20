@@ -100,8 +100,25 @@ async function initDB() {
       name         TEXT NOT NULL,
       durationDays INTEGER DEFAULT 30,
       price        REAL DEFAULT 0,
+      basePrice    REAL NOT NULL DEFAULT 0,
       description  TEXT DEFAULT '',
       active       INTEGER DEFAULT 1,
+      code         TEXT DEFAULT '',
+      category     TEXT DEFAULT '',
+      imageUrl     TEXT DEFAULT '',
+      durationType TEXT NOT NULL DEFAULT 'days',
+      durationValue INTEGER NOT NULL DEFAULT 30,
+      discountType TEXT NOT NULL DEFAULT 'none',
+      discountValue REAL NOT NULL DEFAULT 0,
+      taxRate      REAL NOT NULL DEFAULT 0,
+      taxInclusive INTEGER NOT NULL DEFAULT 1,
+      benefits     TEXT NOT NULL DEFAULT '[]',
+      maxMembers   INTEGER,
+      allowRenewal INTEGER NOT NULL DEFAULT 1,
+      allowAutoRenewal INTEGER NOT NULL DEFAULT 0,
+      gracePeriodDays INTEGER NOT NULL DEFAULT 0,
+      activationPolicy TEXT NOT NULL DEFAULT 'immediate',
+      deletedAt    TEXT,
       createdAt    TEXT,
       updatedAt    TEXT
     )`,
@@ -161,9 +178,31 @@ async function initDB() {
       amount             REAL DEFAULT 0,
       discount           REAL DEFAULT 0,
       status             TEXT DEFAULT 'active',
+      baseAmount         REAL NOT NULL DEFAULT 0,
+      discountAmount     REAL NOT NULL DEFAULT 0,
+      taxAmount          REAL NOT NULL DEFAULT 0,
+      finalAmount        REAL NOT NULL DEFAULT 0,
+      paidAmount         REAL NOT NULL DEFAULT 0,
+      paymentStatus      TEXT NOT NULL DEFAULT 'unpaid',
+      subscriptionStatus TEXT NOT NULL DEFAULT 'active',
+      pendingReason      TEXT NOT NULL DEFAULT '',
+      taxRate            REAL NOT NULL DEFAULT 0,
+      taxInclusive       INTEGER NOT NULL DEFAULT 1,
+      activationPolicy   TEXT NOT NULL DEFAULT 'immediate',
+      gracePeriodDays    INTEGER NOT NULL DEFAULT 0,
+      planSnapshot       TEXT NOT NULL DEFAULT '{}',
+      paymentId          TEXT DEFAULT '',
       createdAt          TEXT NOT NULL,
       updatedAt          TEXT NOT NULL,
       FOREIGN KEY (memberId) REFERENCES gym_members(id)
+    )`,
+    `CREATE TABLE IF NOT EXISTS gym_membership_payment_links (
+      id             TEXT PRIMARY KEY,
+      subscriptionId TEXT NOT NULL,
+      paymentId      TEXT NOT NULL UNIQUE,
+      createdAt      TEXT NOT NULL,
+      FOREIGN KEY (subscriptionId) REFERENCES gym_member_subscriptions(id),
+      FOREIGN KEY (paymentId) REFERENCES payments(id)
     )`,
     `CREATE TABLE IF NOT EXISTS gym_member_audit (
       id        TEXT PRIMARY KEY,
@@ -184,6 +223,74 @@ async function initDB() {
   for (const sql of statements) {
     await db.execute(sql);
   }
+
+  const planColumnsResult = await db.execute('PRAGMA table_info(gym_plans)');
+  const planColumns = new Set(planColumnsResult.rows.map(column => column.name));
+  const planColumnMigrations = {
+    code: "TEXT DEFAULT ''",
+    imageUrl: "TEXT DEFAULT ''",
+    basePrice: 'REAL NOT NULL DEFAULT 0',
+    category: "TEXT DEFAULT ''",
+    durationType: "TEXT NOT NULL DEFAULT 'days'",
+    durationValue: 'INTEGER NOT NULL DEFAULT 30',
+    discountType: "TEXT NOT NULL DEFAULT 'none'",
+    discountValue: 'REAL NOT NULL DEFAULT 0',
+    taxRate: 'REAL NOT NULL DEFAULT 0',
+    taxInclusive: 'INTEGER NOT NULL DEFAULT 1',
+    benefits: "TEXT NOT NULL DEFAULT '[]'",
+    maxMembers: 'INTEGER',
+    allowRenewal: 'INTEGER NOT NULL DEFAULT 1',
+    allowAutoRenewal: 'INTEGER NOT NULL DEFAULT 0',
+    gracePeriodDays: 'INTEGER NOT NULL DEFAULT 0',
+    activationPolicy: "TEXT NOT NULL DEFAULT 'immediate'",
+    deletedAt: 'TEXT',
+  };
+  for (const [column, definition] of Object.entries(planColumnMigrations)) {
+    if (!planColumns.has(column)) {
+      await db.execute(`ALTER TABLE gym_plans ADD COLUMN ${column} ${definition}`);
+    }
+  }
+  await db.execute(`
+    UPDATE gym_plans
+    SET basePrice = price
+    WHERE basePrice = 0 AND price > 0
+  `);
+  await db.execute(`
+    UPDATE gym_plans
+    SET durationType = 'days',
+        durationValue = CASE WHEN durationDays > 0 THEN durationDays ELSE 30 END
+    WHERE durationType = '' OR durationValue IS NULL OR durationValue <= 0
+  `);
+  const subscriptionColumnsResult = await db.execute('PRAGMA table_info(gym_member_subscriptions)');
+  const subscriptionColumns = new Set(subscriptionColumnsResult.rows.map(column => column.name));
+  const subscriptionColumnMigrations = {
+    baseAmount: 'REAL NOT NULL DEFAULT 0',
+    discountAmount: 'REAL NOT NULL DEFAULT 0',
+    taxAmount: 'REAL NOT NULL DEFAULT 0',
+    finalAmount: 'REAL NOT NULL DEFAULT 0',
+    paidAmount: 'REAL NOT NULL DEFAULT 0',
+    paymentStatus: "TEXT NOT NULL DEFAULT 'unpaid'",
+    subscriptionStatus: "TEXT NOT NULL DEFAULT 'active'",
+    pendingReason: "TEXT NOT NULL DEFAULT ''",
+    taxRate: 'REAL NOT NULL DEFAULT 0',
+    taxInclusive: 'INTEGER NOT NULL DEFAULT 1',
+    activationPolicy: "TEXT NOT NULL DEFAULT 'immediate'",
+    gracePeriodDays: 'INTEGER NOT NULL DEFAULT 0',
+    planSnapshot: "TEXT NOT NULL DEFAULT '{}'",
+    paymentId: "TEXT DEFAULT ''",
+  };
+  for (const [column, definition] of Object.entries(subscriptionColumnMigrations)) {
+    if (!subscriptionColumns.has(column)) {
+      await db.execute(`ALTER TABLE gym_member_subscriptions ADD COLUMN ${column} ${definition}`);
+    }
+  }
+  await db.execute(`
+    UPDATE gym_member_subscriptions
+    SET baseAmount = CASE WHEN baseAmount = 0 AND amount > 0 THEN amount ELSE baseAmount END,
+        discountAmount = CASE WHEN discountAmount = 0 AND discount > 0 THEN discount ELSE discountAmount END,
+        finalAmount = CASE WHEN finalAmount = 0 AND amount > 0 THEN MAX(0, amount - discount) ELSE finalAmount END
+    WHERE amount > 0 OR discount > 0
+  `);
 
   const attendanceColumnsResult = await db.execute('PRAGMA table_info(gym_attendance)');
   const attendanceColumns = new Set(attendanceColumnsResult.rows.map(column => column.name));
@@ -329,6 +436,89 @@ async function initDB() {
     `,
     args: [migrationNow, migrationNow],
   });
+  await db.execute(`
+    UPDATE gym_member_subscriptions
+    SET baseAmount = amount,
+        discountAmount = discount,
+        finalAmount = MAX(0, amount - discount),
+        planSnapshot = CASE WHEN planSnapshot = '{}' THEN json_object(
+          'name', membershipPlanName, 'durationDays', MAX(1, CAST(julianday(endDate) - julianday(startDate) + 1 AS INTEGER)),
+          'price', amount
+        ) ELSE planSnapshot END
+    WHERE baseAmount = 0 AND finalAmount = 0
+  `);
+  await db.execute(`
+    UPDATE gym_member_subscriptions
+    SET paidAmount = COALESCE((
+          SELECT SUM(p.amount) FROM payments p
+          WHERE p.customerId = gym_member_subscriptions.memberId
+            AND p.createdAt = gym_member_subscriptions.createdAt
+            AND p.description LIKE 'Membership renewal:%'
+        ), 0),
+        paymentStatus = CASE
+          WHEN COALESCE((
+            SELECT SUM(p.amount) FROM payments p
+            WHERE p.customerId = gym_member_subscriptions.memberId
+              AND p.createdAt = gym_member_subscriptions.createdAt
+              AND p.description LIKE 'Membership renewal:%'
+          ), 0) >= MAX(0, amount - discount) THEN 'paid'
+          WHEN COALESCE((
+            SELECT SUM(p.amount) FROM payments p
+            WHERE p.customerId = gym_member_subscriptions.memberId
+              AND p.createdAt = gym_member_subscriptions.createdAt
+              AND p.description LIKE 'Membership renewal:%'
+          ), 0) > 0 THEN 'partial'
+          ELSE 'unpaid'
+        END
+    WHERE paidAmount = 0 AND paymentStatus = 'unpaid'
+  `);
+  await db.execute(`
+    UPDATE gym_member_subscriptions
+    SET subscriptionStatus = CASE
+          WHEN LOWER(status) IN ('suspended', 'paused') THEN 'suspended'
+          WHEN LOWER(status) = 'cancelled' THEN 'cancelled'
+          WHEN DATE(endDate, '+' || COALESCE(gracePeriodDays, 0) || ' days') < DATE('now') THEN 'expired'
+          WHEN startDate > DATE('now') THEN 'pending'
+          WHEN pendingReason = 'manual' OR (LOWER(status) = 'pending' AND pendingReason = '') THEN 'pending'
+          WHEN activationPolicy = 'paid_only' AND paymentStatus <> 'paid' THEN 'pending'
+          ELSE 'active'
+        END,
+        pendingReason = CASE
+          WHEN pendingReason <> '' THEN pendingReason
+          WHEN startDate > DATE('now') THEN 'scheduled'
+          WHEN activationPolicy = 'paid_only' AND paymentStatus <> 'paid' THEN 'payment'
+          WHEN LOWER(status) = 'pending' THEN 'manual'
+          ELSE ''
+        END
+  `);
+  await db.execute(`
+    UPDATE gym_plans SET basePrice = price WHERE basePrice = 0 AND price <> 0
+  `);
+  await db.execute('CREATE UNIQUE INDEX IF NOT EXISTS gym_plans_code_idx ON gym_plans(code COLLATE NOCASE) WHERE code <> \'\' AND deletedAt IS NULL');
+  await db.execute('CREATE INDEX IF NOT EXISTS gym_member_subscriptions_member_idx ON gym_member_subscriptions(memberId, startDate DESC)');
+  await db.execute('CREATE INDEX IF NOT EXISTS gym_member_subscriptions_expiry_idx ON gym_member_subscriptions(subscriptionStatus, endDate)');
+  await db.execute('CREATE INDEX IF NOT EXISTS gym_membership_payment_links_subscription_idx ON gym_membership_payment_links(subscriptionId, createdAt DESC)');
+  await db.execute(`
+    INSERT OR IGNORE INTO gym_membership_payment_links (id, subscriptionId, paymentId, createdAt)
+    SELECT lower(hex(randomblob(16))), s.id, p.id, p.createdAt
+    FROM gym_member_subscriptions s JOIN payments p
+      ON p.customerId = s.memberId AND p.createdAt = s.createdAt
+      AND p.description LIKE 'Membership renewal:%'
+  `);
+  await db.execute(`
+    UPDATE gym_member_subscriptions
+    SET subscriptionStatus = 'expired', status = 'expired'
+    WHERE subscriptionStatus = 'active'
+      AND id NOT IN (
+        SELECT MAX(id) FROM gym_member_subscriptions
+        WHERE subscriptionStatus = 'active' GROUP BY memberId
+      )
+  `);
+  await db.execute(`
+    CREATE UNIQUE INDEX IF NOT EXISTS gym_member_subscriptions_one_active_idx
+    ON gym_member_subscriptions(memberId)
+    WHERE subscriptionStatus = 'active'
+  `);
   await db.execute('CREATE UNIQUE INDEX IF NOT EXISTS gym_members_code_idx ON gym_members(memberCode) WHERE memberCode <> \'\'');
   await db.execute('CREATE INDEX IF NOT EXISTS gym_members_deleted_idx ON gym_members(deletedAt)');
   await db.execute('CREATE INDEX IF NOT EXISTS gym_member_subscriptions_member_idx ON gym_member_subscriptions(memberId, startDate DESC)');

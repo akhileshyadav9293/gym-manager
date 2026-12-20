@@ -1,7 +1,7 @@
 const express = require('express');
 const { randomBytes, randomUUID } = require('crypto');
 const { db, toArr } = require('../db/database');
-const { getMembershipStatus } = require('../lib/gymMembers');
+const { getMembershipStatus, membershipStatusSql } = require('../lib/gymMembers');
 
 const router = express.Router();
 const now = () => new Date().toISOString();
@@ -71,7 +71,8 @@ function qrRateLimit(req, res, next) {
 async function findMember(memberId) {
   const result = await db.execute({
     sql: `SELECT m.id, m.name, m.phone, m.memberCode, m.status, m.startDate, m.endDate,
-            m.membershipPlanId, m.deletedAt, p.name AS membershipPlanName
+            m.membershipPlanId, m.deletedAt, p.name AS membershipPlanName,
+            ${membershipStatusSql('m')} AS effectiveMembershipStatus
           FROM gym_members m
           LEFT JOIN gym_plans p ON p.id = m.membershipPlanId
           WHERE m.id = ? AND m.deletedAt IS NULL`,
@@ -129,10 +130,7 @@ async function checkIn(memberId, method = 'manual') {
               (id, memberId, date, checkIn, attendanceMethod, status, createdAt, updatedAt)
             SELECT ?, m.id, ?, ?, ?, 'checked_in', ?, ?
             FROM gym_members m
-            WHERE m.id = ? AND m.deletedAt IS NULL
-              AND COALESCE(LOWER(m.status), 'active') NOT IN ('suspended', 'paused', 'pending')
-              AND (COALESCE(m.startDate, '') = '' OR m.startDate <= ?)
-              AND (COALESCE(m.endDate, '') = '' OR m.endDate >= ?)`,
+            WHERE m.id = ? AND m.deletedAt IS NULL AND ${membershipStatusSql('m')} = 'active'`,
       args: [
         attendanceId,
         checkInDate,
@@ -141,8 +139,6 @@ async function checkIn(memberId, method = 'manual') {
         checkInAt,
         checkInAt,
         member.id,
-        checkInDate,
-        checkInDate,
       ],
     });
     if (!inserted.rowsAffected) {

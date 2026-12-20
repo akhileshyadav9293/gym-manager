@@ -62,6 +62,7 @@ const routeLabels = {
   add: 'Add expense',
   history: 'Expense history',
   reports: 'Reports',
+  memberships: 'Memberships',
 };
 
 function NavLink({ to, label, icon: Icon, onClick }) {
@@ -129,10 +130,15 @@ export default function Layout() {
     ? ['Dashboard']
     : breadcrumbSegments.map((segment, index) => {
       if (breadcrumbSegments[0] === 'members' && index === 1 && segment !== 'new') return 'Member profile';
+      if (breadcrumbSegments[0] === 'members' && segment === 'memberships' && breadcrumbSegments[index + 1] === 'new') return 'Assign membership';
+      if (breadcrumbSegments[0] === 'members' && segment === 'new' && breadcrumbSegments[index - 1] === 'memberships') return '';
+      if (breadcrumbSegments[0] === 'plans' && index === 1 && segment === 'new') return 'New plan';
+      if (breadcrumbSegments[0] === 'plans' && index === 1 && segment !== 'new') return 'Plan details';
+      if (breadcrumbSegments[0] === 'plans' && segment === 'edit') return 'Edit plan';
       if (breadcrumbSegments[0] === 'attendance' && segment === 'history') return 'Attendance history';
       if (breadcrumbSegments[0] === 'attendance' && segment === 'reports') return 'Attendance reports';
       return routeLabels[segment] || segment;
-    });
+    }).filter(Boolean);
 
   return (
     <div className="flex h-screen bg-gray-50 transition-colors dark:bg-gray-900">

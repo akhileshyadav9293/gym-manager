@@ -58,7 +58,35 @@ export const apiChangeGymMemberStatus = (id, status) =>
 export const apiArchiveGymMember = (id) =>
   del(`/gym/members/${encodeURIComponent(id)}`);
 export const apiRenewGymMember = (id, data) =>
-  post(`/gym/members/${encodeURIComponent(id)}/renew`, data);
+  post(`/gym/members/${encodeURIComponent(id)}/memberships/renew`, data);
+export const apiGetMembershipPlans = (params = {}) =>
+  get(`/gym/membership-plans?${new URLSearchParams(params)}`);
+export const apiGetMembershipPlanStats = () =>
+  get('/gym/membership-plans/stats');
+export const apiGetMembershipPlan = (id) =>
+  get(`/gym/membership-plans/${encodeURIComponent(id)}`);
+export const apiCreateMembershipPlan = (data) =>
+  post('/gym/membership-plans', data);
+export const apiUpdateMembershipPlan = (id, data) =>
+  patch(`/gym/membership-plans/${encodeURIComponent(id)}`, data);
+export const apiDuplicateMembershipPlan = (id, data = {}) =>
+  post(`/gym/membership-plans/${encodeURIComponent(id)}/duplicate`, data);
+export const apiChangeMembershipPlanStatus = (id, status) =>
+  patch(`/gym/membership-plans/${encodeURIComponent(id)}/status`, { status });
+export const apiArchiveMembershipPlan = (id) =>
+  del(`/gym/membership-plans/${encodeURIComponent(id)}`);
+export const apiGetMemberMemberships = (memberId) =>
+  get(`/gym/members/${encodeURIComponent(memberId)}/memberships`);
+export const apiAssignMemberMembership = (memberId, data) =>
+  post(`/gym/members/${encodeURIComponent(memberId)}/memberships`, data);
+export const apiGetGymMembership = (id) =>
+  get(`/gym/memberships/${encodeURIComponent(id)}`);
+export const apiChangeGymMembershipStatus = (id, status) =>
+  patch(`/gym/memberships/${encodeURIComponent(id)}/status`, { status });
+export const apiAddGymMembershipPayment = (id, amount) =>
+  post(`/gym/memberships/${encodeURIComponent(id)}/payments`, { amount });
+export const apiGetExpiringMemberships = (days = 7) =>
+  get(`/gym/memberships/expiring?days=${encodeURIComponent(days)}`);
 export const apiGetAttendance = (date) =>
   get(`/gym/attendance?date=${encodeURIComponent(date)}`);
 export const apiGetAttendanceStats = (date) =>

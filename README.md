@@ -45,6 +45,23 @@ The API is mounted at `/api/gym/attendance`:
 
 Attendance schema upgrades run additively during `initDB()`. Existing visit timestamps are preserved; older open records are normalized so only the most recent open visit per member remains active. Run `npm run test:members` for the isolated member and attendance API workflows.
 
+## Membership plans and subscriptions
+
+The Membership Plans page supports searchable, filtered, sortable, paginated plans; create/edit, duplicate, activate/deactivate, soft archive, configurable duration, pricing, discount, tax, capacity, renewal policy, activation policy, grace period, and structured benefits. Plan edits do not rewrite subscription snapshots. Member profiles support assignment, renewal, partial/full payment collection, and preserved subscription/payment history. Subscription payments are recorded in the existing `payments` table and linked to subscriptions; unpaid balances remain unpaid.
+
+The plan API is mounted at `/api/gym/membership-plans`:
+
+- `GET /` lists plans; filters include `search`, `status`, `durationType`, `sortBy`, `sortOrder`, `page`, and `pageSize`.
+- `GET /stats` returns plan and active-subscriber counts.
+- `GET /:id` returns plan pricing, benefits, assigned-member count, and subscription history.
+- `POST /` creates a validated plan; `PATCH /:id` updates it.
+- `POST /:id/duplicate` creates a new plan without copying subscription history.
+- `PATCH /:id/status` activates or deactivates; `DELETE /:id` archives without deleting history.
+
+Subscription routes include `GET|POST /api/gym/members/:memberId/memberships`, `POST /api/gym/members/:memberId/memberships/renew`, `GET /api/gym/memberships/:subscriptionId`, `PATCH /api/gym/memberships/:subscriptionId/status`, `POST /api/gym/memberships/:subscriptionId/payments`, `GET /api/gym/memberships/expiring`, and `GET /api/gym/memberships/reports`. Renewal defaults to the day after the currently covered period (including grace), rejects overlapping dates, and retains earlier subscriptions. Attendance and member/dashboard status calculations now consult subscription eligibility and activation/payment policy.
+
+Membership schema upgrades run additively during `initDB()`. Legacy plan price/duration and subscription/payment records are retained; new subscription rows snapshot the purchased terms and use a payment-link table. `GET /memberships/expiring` supports reminder workflows, but this repository has no background job or email/WhatsApp notification scheduler, so automated reminders are not sent.
+
 This repository uses a shared-PIN, single-organization Express/SQLite architecture. It does not provide JWT authentication, organization isolation, RBAC, or Swagger; these SaaS security and documentation features cannot be claimed here. The QR rate limiter is process-local and does not replace authenticated staff authorization. Member profile images currently accept secure HTTPS image URLs, not uploaded files.
 
 The backend reads `server/.env`. Without Turso credentials, it uses the local SQLite database configured by `DB_PATH` and creates it automatically. To use Turso, set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` in `server/.env`.

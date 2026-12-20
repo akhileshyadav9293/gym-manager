@@ -6,13 +6,14 @@ import {
   CreditCard,
   Edit3,
   History,
+  Plus,
   QrCode,
   UserRound,
   Wallet,
 } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
-import { apiGenerateMemberQr, apiGetGymMember } from '../../lib/api';
+import { apiAddGymMembershipPayment, apiGenerateMemberQr, apiGetGymMember } from '../../lib/api';
 
 const money = amount => `₹${Number(amount || 0).toLocaleString('en-IN')}`;
 const displayDate = value => value ? new Date(`${String(value).slice(0, 10)}T00:00:00`).toLocaleDateString() : '—';
@@ -48,6 +49,11 @@ export default function MemberDetails() {
   const [qrToken, setQrToken] = useState('');
   const [qrLoading, setQrLoading] = useState(false);
   const [qrError, setQrError] = useState('');
+  const [paymentSubscription, setPaymentSubscription] = useState(null);
+  const [paymentAmount, setPaymentAmount] = useState('');
+  const [paymentSaving, setPaymentSaving] = useState(false);
+  const [paymentError, setPaymentError] = useState('');
+  const [paymentNotice, setPaymentNotice] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -78,6 +84,32 @@ export default function MemberDetails() {
       setQrLoading(false);
     }
   };
+  const submitMembershipPayment = async event => {
+    event.preventDefault();
+    const amount = Number(paymentAmount);
+    const balance = Number(paymentSubscription?.finalAmount || 0) - Number(paymentSubscription?.paidAmount || 0);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > balance) {
+      setPaymentError('Enter an amount greater than zero and no more than the remaining balance.');
+      return;
+    }
+    setPaymentSaving(true);
+    setPaymentError('');
+    try {
+      await apiAddGymMembershipPayment(paymentSubscription.id, amount);
+      setPaymentSubscription(null);
+      setPaymentAmount('');
+      setPaymentNotice('Payment recorded successfully.');
+      try {
+        setData(await apiGetGymMember(id));
+      } catch (err) {
+        setPaymentNotice(`Payment recorded, but member history could not be refreshed: ${err.message}`);
+      }
+    } catch (err) {
+      setPaymentError(err.message || 'Could not record this payment.');
+    } finally {
+      setPaymentSaving(false);
+    }
+  };
   const remainingDays = member.endDate
     ? Math.max(0, Math.ceil((new Date(`${member.endDate}T00:00:00`).getTime() - new Date(new Date().toDateString()).getTime()) / 86400000))
     : null;
@@ -85,6 +117,7 @@ export default function MemberDetails() {
   return (
     <section className="space-y-5">
       <Link to="/members" className="inline-flex items-center gap-2 text-sm font-medium text-gray-500 hover:text-primary-600"><ArrowLeft className="h-4 w-4" />Back to members</Link>
+      {paymentNotice && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300">{paymentNotice}</p>}
       <div className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm dark:border-gray-700 dark:bg-gray-800 sm:p-6">
         <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-4">
@@ -98,6 +131,7 @@ export default function MemberDetails() {
           <div className="flex flex-wrap gap-2">
             <Link to={`/members/${id}/edit`} className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"><Edit3 className="h-4 w-4" />Edit member</Link>
             <Link to={`/members/${id}/renew`} className="inline-flex items-center gap-2 rounded-xl bg-primary-600 px-3.5 py-2.5 text-sm font-semibold text-white hover:bg-primary-700"><CalendarDays className="h-4 w-4" />Renew membership</Link>
+            <Link to={`/members/${id}/memberships/new`} className="inline-flex items-center gap-2 rounded-xl border border-primary-200 px-3.5 py-2.5 text-sm font-semibold text-primary-700 hover:bg-primary-50 dark:border-primary-800 dark:text-primary-300 dark:hover:bg-primary-950/30"><Plus className="h-4 w-4" />Assign membership</Link>
           </div>
         </div>
         <div className="mt-5 grid gap-3 border-t border-gray-100 pt-4 dark:border-gray-700 sm:grid-cols-3">
@@ -118,8 +152,9 @@ export default function MemberDetails() {
           </dl>
         </SectionCard>
         <SectionCard title="Quick actions" icon={CalendarCheck}>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <Link to={`/members/${id}/edit`} className="rounded-xl bg-gray-50 p-3 text-sm font-semibold text-gray-700 hover:bg-primary-50 dark:bg-gray-700/50 dark:text-gray-200 dark:hover:bg-gray-700"><Edit3 className="mb-2 h-4 w-4 text-primary-600" />Edit member</Link>
+            <Link to={`/members/${id}/memberships/new`} className="rounded-xl bg-gray-50 p-3 text-sm font-semibold text-gray-700 hover:bg-primary-50 dark:bg-gray-700/50 dark:text-gray-200 dark:hover:bg-gray-700"><Plus className="mb-2 h-4 w-4 text-primary-600" />Assign membership</Link>
             <Link to="/attendance" className="rounded-xl bg-gray-50 p-3 text-sm font-semibold text-gray-700 hover:bg-primary-50 dark:bg-gray-700/50 dark:text-gray-200 dark:hover:bg-gray-700"><CalendarCheck className="mb-2 h-4 w-4 text-primary-600" />Record attendance</Link>
             <Link to="/payments" className="rounded-xl bg-gray-50 p-3 text-sm font-semibold text-gray-700 hover:bg-primary-50 dark:bg-gray-700/50 dark:text-gray-200 dark:hover:bg-gray-700"><CreditCard className="mb-2 h-4 w-4 text-primary-600" />Create payment</Link>
           </div>
@@ -148,8 +183,9 @@ export default function MemberDetails() {
       </SectionCard>
 
       <SectionCard title="Membership history and renewals" icon={History}>
-        {memberships.length ? <div className="overflow-x-auto"><table className="w-full min-w-[600px] text-left text-sm"><thead className="text-xs uppercase text-gray-500"><tr><th className="pb-3 pr-4">Plan</th><th className="pb-3 pr-4">Start</th><th className="pb-3 pr-4">Expiry</th><th className="pb-3 pr-4">Price</th><th className="pb-3">Status</th></tr></thead><tbody className="divide-y divide-gray-100 dark:divide-gray-700">{memberships.map(item => <tr key={item.id}><td className="py-3 pr-4 font-medium text-gray-800 dark:text-gray-200">{item.membershipPlanName || 'Membership'}</td><td className="py-3 pr-4">{displayDate(item.startDate)}</td><td className="py-3 pr-4">{displayDate(item.endDate)}</td><td className="py-3 pr-4">{money(item.amount)}</td><td className="py-3 capitalize">{item.status}</td></tr>)}</tbody></table></div> : <EmptyRows>No membership history recorded.</EmptyRows>}
+        {memberships.length ? <div className="overflow-x-auto"><table className="w-full min-w-[880px] text-left text-sm"><thead className="text-xs uppercase text-gray-500"><tr><th className="pb-3 pr-4">Plan</th><th className="pb-3 pr-4">Start</th><th className="pb-3 pr-4">Expiry</th><th className="pb-3 pr-4">Final price</th><th className="pb-3 pr-4">Paid</th><th className="pb-3 pr-4">Payment</th><th className="pb-3 pr-4">Status</th><th className="pb-3">Actions</th></tr></thead><tbody className="divide-y divide-gray-100 dark:divide-gray-700">{memberships.map(item => { const balance = Math.max(0, Number(item.finalAmount ?? item.amount ?? 0) - Number(item.paidAmount || 0)); return <tr key={item.id}><td className="py-3 pr-4 font-medium text-gray-800 dark:text-gray-200">{item.membershipPlanName || 'Membership'}</td><td className="py-3 pr-4">{displayDate(item.startDate)}</td><td className="py-3 pr-4">{displayDate(item.endDate)}</td><td className="py-3 pr-4">{money(item.finalAmount ?? item.amount)}</td><td className="py-3 pr-4">{money(item.paidAmount)}</td><td className="py-3 pr-4 capitalize">{item.paymentStatus || 'unpaid'}</td><td className="py-3 capitalize">{item.subscriptionStatus || item.status}</td><td className="py-3">{balance > 0 && !['cancelled', 'expired'].includes(item.subscriptionStatus) && <button type="button" onClick={() => { setPaymentSubscription(item); setPaymentAmount(String(balance)); setPaymentError(''); setPaymentNotice(''); }} className="rounded-lg border border-gray-200 px-2.5 py-1.5 text-xs font-semibold text-primary-700 hover:bg-primary-50 dark:border-gray-600 dark:text-primary-300">Record payment</button>}</td></tr>; })}</tbody></table></div> : <EmptyRows>No membership history recorded.</EmptyRows>}
       </SectionCard>
+      {paymentSubscription && <div role="dialog" aria-modal="true" aria-labelledby="membership-payment-title" className="fixed inset-0 z-[70] flex items-center justify-center bg-black/40 p-4"><form onSubmit={submitMembershipPayment} className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl dark:bg-gray-800"><h2 id="membership-payment-title" className="text-lg font-semibold text-gray-900 dark:text-gray-100">Record membership payment</h2><p className="mt-1 text-sm text-gray-500">{paymentSubscription.membershipPlanName} · Balance {money(Number(paymentSubscription.finalAmount || 0) - Number(paymentSubscription.paidAmount || 0))}</p>{paymentError && <p role="alert" className="mt-3 text-sm text-red-600">{paymentError}</p>}<label className="mt-4 block text-sm font-medium text-gray-700 dark:text-gray-300">Amount received (₹)<input autoFocus type="number" min="0.01" max={Number(paymentSubscription.finalAmount || 0) - Number(paymentSubscription.paidAmount || 0)} step="0.01" value={paymentAmount} onChange={event => setPaymentAmount(event.target.value)} className="mt-1.5 w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100" /></label><div className="mt-5 flex justify-end gap-2"><button type="button" disabled={paymentSaving} onClick={() => setPaymentSubscription(null)} className="rounded-xl border border-gray-200 px-4 py-2 text-sm font-semibold text-gray-600 dark:border-gray-600 dark:text-gray-300">Cancel</button><button type="submit" disabled={paymentSaving} className="rounded-xl bg-primary-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{paymentSaving ? 'Recording…' : 'Record payment'}</button></div></form></div>}
 
       <div className="grid gap-5 lg:grid-cols-2">
         <SectionCard title="Attendance history" icon={CalendarCheck}>
