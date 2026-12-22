@@ -1,71 +1,45 @@
-# Gym Management System
+# FitGM
+
+FitGM is a gym membership and operations manager for members, plans, attendance, trainers, classes, equipment, payments, and expenses.
 
 ## Run locally
 
-1. Install the frontend dependencies from the project root with `npm install`.
-2. In a second terminal, run `cd server`, then `npm install`, then `cd ..`.
-3. In the first terminal, start the API with `npm run server`.
-4. In another terminal at the project root, run `npm run dev` and open the URL Vite prints (usually `http://localhost:5173`).
+1. Install frontend dependencies with `npm install`.
+2. Install backend dependencies with `cd server`, `npm install`, then return to the project root.
+3. Run `npm run dev` or `npm run dev:frontend` to start/reuse the local API and Vite frontend, then open the Vite URL. If the API already running contains older server code, the dev runner will ask you to stop it and start `npm run dev` again.
+   Use `npm run server` for an API-only process, or `npm run dev:frontend-only` only when the API is already running separately.
 
-The app manages members, membership plans, QR check-ins, trainers, group classes, equipment, payments, and expenses. Generate a member QR card from the member profile and scan it on the Attendance page. Scanning toggles check-in/check-out after validating the member token and membership. Camera access requires localhost or HTTPS.
+## Local data
 
-## Gym dashboard
+The backend uses JSON files under `local-data/`; it does not initialize or query a SQL database. Gym records and settings are persisted in `local-data/gym-management.json`. Set `LOCAL_DATA_DIR` in `server/.env` to move this folder. Keep this folder backed up; the files are excluded from Git.
 
-The dashboard loads its statistics from `GET /api/gym/dashboard?date=YYYY-MM-DD`. The endpoint calculates member status, check-ins, trainer and class counts, equipment alerts, recent visits, and month-to-date collections and expenses from the existing database tables. The response includes the net balance and up to five recent visits with member IDs and attendance status.
+Existing SQLite records were exported to `local-data/archive/legacy-sqlite-export.json`. Gym records and settings were copied into the active JSON file. The old database file is retained as a backup and is not used by the app.
 
-## Gym members
+## Gym features
 
-The Members page supports server-side search, status/plan/date filters, pagination, registration, profile editing, member history, status changes, archiving, and membership renewal. Renewals preserve prior membership records and atomically create the related payment in the existing payments table. Membership status is calculated by the API using the membership dates; suspended, pending, expired, and archived members cannot check in.
+- Member profiles, membership plans, renewals, payment history, and audit history.
+- Manual and QR attendance, history, reports, and CSV export.
+- Trainers, group classes, and equipment tracking.
+- Date-filtered dashboard analytics for revenue, attendance, memberships, renewals, transactions, and activity.
+- Membership payments, expenses, and reports.
+- Staff accounts with role-based access, attendance, leave, shifts, and payroll.
+- Admin-managed role demo accounts for Trainer, Manager, Accountant, and Front Desk.
+- Admin PIN and optional SMS settings.
 
-The member API is mounted under `/api/gym/members`:
+## Accounts and roles
 
-- `GET /` lists members; supplying `page` enables the paginated `{ items, total, page, pageSize, totalPages }` response. Search and filters can be combined.
-- `GET /stats` returns membership counts.
-- `POST /` creates a member and initial membership.
-- `GET /:id` returns profile, membership, payment, attendance, and audit history.
-- `PATCH /:id` updates profile/contact fields without changing membership history.
-- `PATCH /:id/status` activates, suspends, or marks a member pending.
-- `DELETE /:id` archives a member without deleting history.
-- `GET /:id/memberships`, `GET /:id/payments`, and `GET /:id/attendance` return the related histories.
-- `POST /:id/renew` creates a membership history entry and a payment record.
+On first launch, create the Owner/Admin account with a username and 4-digit PIN. Owner/Admin users can add staff accounts under Staff Management; each account needs a unique username, 4-digit PIN, Indian mobile number, and email address. New Trainer staff accounts automatically receive a linked trainer profile. Staff sign in with their account username and PIN, and their role is displayed in the profile menu. A staff profile with no sign-in credentials can be enabled by editing it and assigning a username, PIN, mobile number, and email.
 
-Run the isolated member API workflow test with `npm run test:members`.
+Owner/Admin users can use **Replace role demo accounts** in Staff Management to create sample Trainer, Manager, Accountant, and Front Desk accounts. The action replaces only accounts created by that demo feature and preserves real staff and gym records. Generated PINs are shown to the Admin once and stored only as hashes. Admins can permanently delete staff accounts of any role; deletion also removes their attendance, leave, shift, and payroll records.
 
-## Attendance management
+When a staff account is added with a PIN, FitGM sends the username and 4-digit PIN by SMS and email. SMS delivery uses the configured Fast2SMS integration. Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, and `SMTP_PASSWORD` in `server/.env` for email delivery; `SMTP_FROM` is optional (defaults to `SMTP_USER`) and `SMTP_SECURE` is optional (defaults to secure for port 465). If either delivery channel fails, the page reports the result separately and allows retrying the failed channel.
 
-The Attendance page uses server timestamps for manual and QR check-in/check-out. Checkout stores the visit duration; an active-visit unique index prevents concurrent duplicate check-ins. Attendance history supports date ranges, member/status/method filters, server-side pagination, sorting, reporting, and CSV export. QR tokens are random, revocable, not returned in member list/profile APIs, and QR operations are rate-limited per client IP.
+Role permissions are checked in both the frontend and API. Trainers can view assigned members and their attendance, look up membership plans, manage diet plans they create, view their assigned group classes, track their own staff attendance, and send SMS messages only to their assigned members. Shared diet plans remain read-only for Trainers. SMS delivery uses the configured Fast2SMS key; non-English characters are sent using the gateway's Unicode mode. Front Desk users handle member and billing workflows with read-only trainer lookup; Managers handle daily operations; Accountants have finance and payroll access. Sessions expire after 12 hours or when the local API restarts.
 
-The API is mounted at `/api/gym/attendance`:
+The frontend uses relative `/api` requests. Vercel forwards them to the Render service declared in `render.yaml`; the Express backend also serves the built frontend when deployed directly. Check `GET /api/health` to verify that the backend is running. Redeploy both frontend and backend after deployment-related changes.
 
-- `GET /stats` and `GET /today` return database-backed daily statistics and paginated visits.
-- `GET /history`, `GET /history/export`, and `GET /member/:memberId` provide filtered history, CSV export, and member history.
-- `GET /reports` returns daily totals, averages, frequent and low-attendance members, recent inactivity, and peak hours.
-- `POST /check-in` and `POST /check-out` record manual attendance.
-- `POST /qr/generate` rotates a member QR token; `/qr/check-in`, `/qr/check-out`, and `/qr/scan` handle QR visits.
+## Build and test
 
-Attendance schema upgrades run additively during `initDB()`. Existing visit timestamps are preserved; older open records are normalized so only the most recent open visit per member remains active. Run `npm run test:members` for the isolated member and attendance API workflows.
-
-## Membership plans and subscriptions
-
-The Membership Plans page supports searchable, filtered, sortable, paginated plans; create/edit, duplicate, activate/deactivate, soft archive, configurable duration, pricing, discount, tax, capacity, renewal policy, activation policy, grace period, and structured benefits. Plan edits do not rewrite subscription snapshots. Member profiles support assignment, renewal, partial/full payment collection, and preserved subscription/payment history. Subscription payments are recorded in the existing `payments` table and linked to subscriptions; unpaid balances remain unpaid.
-
-The plan API is mounted at `/api/gym/membership-plans`:
-
-- `GET /` lists plans; filters include `search`, `status`, `durationType`, `sortBy`, `sortOrder`, `page`, and `pageSize`.
-- `GET /stats` returns plan and active-subscriber counts.
-- `GET /:id` returns plan pricing, benefits, assigned-member count, and subscription history.
-- `POST /` creates a validated plan; `PATCH /:id` updates it.
-- `POST /:id/duplicate` creates a new plan without copying subscription history.
-- `PATCH /:id/status` activates or deactivates; `DELETE /:id` archives without deleting history.
-
-Subscription routes include `GET|POST /api/gym/members/:memberId/memberships`, `POST /api/gym/members/:memberId/memberships/renew`, `GET /api/gym/memberships/:subscriptionId`, `PATCH /api/gym/memberships/:subscriptionId/status`, `POST /api/gym/memberships/:subscriptionId/payments`, `GET /api/gym/memberships/expiring`, and `GET /api/gym/memberships/reports`. Renewal defaults to the day after the currently covered period (including grace), rejects overlapping dates, and retains earlier subscriptions. Attendance and member/dashboard status calculations now consult subscription eligibility and activation/payment policy.
-
-Membership schema upgrades run additively during `initDB()`. Legacy plan price/duration and subscription/payment records are retained; new subscription rows snapshot the purchased terms and use a payment-link table. `GET /memberships/expiring` supports reminder workflows, but this repository has no background job or email/WhatsApp notification scheduler, so automated reminders are not sent.
-
-This repository uses a shared-PIN, single-organization Express/SQLite architecture. It does not provide JWT authentication, organization isolation, RBAC, or Swagger; these SaaS security and documentation features cannot be claimed here. The QR rate limiter is process-local and does not replace authenticated staff authorization. Member profile images currently accept secure HTTPS image URLs, not uploaded files.
-
-The backend reads `server/.env`. Without Turso credentials, it uses the local SQLite database configured by `DB_PATH` and creates it automatically. To use Turso, set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` in `server/.env`.
-
-## Production
-
-Run `npm run build` and then `npm start`. The backend serves the generated frontend from `dist`.
+- `npm run test:members`
+- `npm run lint`
+- `npm run build`

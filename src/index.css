@@ -12,6 +12,11 @@
   --color-primary-700: var(--color-primary-700);
   --color-primary-800: var(--color-primary-800);
   --color-primary-900: var(--color-primary-900);
+  --color-primary-950: var(--color-primary-950);
+  --color-gym-700: #2a3d59;
+  --color-gym-800: #15253b;
+  --color-gym-900: #0e1a2b;
+  --color-gym-950: #081321;
 }
 
 :root {
@@ -25,11 +30,12 @@
   --color-primary-700: #1d4ed8;
   --color-primary-800: #1e40af;
   --color-primary-900: #1e3a8a;
+  --color-primary-950: #0b1d36;
 }
 
 @layer base {
   body {
-    @apply bg-primary-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100 antialiased transition-colors duration-200;
+    @apply bg-primary-50 dark:bg-gym-950 text-gray-900 dark:text-gray-100 antialiased transition-colors duration-200;
   }
 }
 
@@ -39,7 +45,7 @@
 ::-webkit-scrollbar-thumb { background-color: #93c5fd; border-radius: 9999px; }
 ::-webkit-scrollbar-thumb:hover { background-color: #2563eb; }
 .dark ::-webkit-scrollbar-thumb { background-color: #4b5563; }
-.dark ::-webkit-scrollbar-thumb:hover { background-color: #f97316; }
+.dark ::-webkit-scrollbar-thumb:hover { background-color: #60a5fa; }
 * { scrollbar-width: thin; scrollbar-color: #93c5fd transparent; }
 .dark * { scrollbar-color: #4b5563 transparent; }
 

@@ -11,13 +11,23 @@ export default function AddExpense() {
     date: localDate()
   });
   const [success, setSuccess] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    await addExpense(formData);
-    setSuccess(true);
-    setTimeout(() => setSuccess(false), 3000);
-    setFormData({ amount: '', category: 'utilities', description: '', date: localDate() });
+    setSaving(true);
+    setError('');
+    setSuccess(false);
+    try {
+      await addExpense({ ...formData, amount: Number(formData.amount) });
+      setSuccess(true);
+      setFormData({ amount: '', category: 'utilities', description: '', date: localDate() });
+    } catch (err) {
+      setError(err.message || 'Could not save this expense.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -32,6 +42,7 @@ export default function AddExpense() {
           Expense recorded successfully!
         </div>
       )}
+      {error && <div role="alert" className="mb-6 rounded-lg border border-red-200 bg-red-50 p-4 text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300">{error}</div>}
 
       <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700 p-6 sm:p-8">
         <form onSubmit={handleSubmit} className="space-y-6">
@@ -43,10 +54,12 @@ export default function AddExpense() {
               <input
                 required
                 type="number"
+                min="0.01"
+                step="0.01"
                 value={formData.amount}
                 onChange={e => setFormData({ ...formData, amount: e.target.value })}
                 className="w-full px-4 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 rounded-lg focus:ring-2 focus:ring-primary-500 outline-none"
-                placeholder="e.g. 500"
+                placeholder="e.g. 500.00"
               />
             </div>
             <div>
@@ -90,13 +103,14 @@ export default function AddExpense() {
               value={formData.description}
               onChange={e => setFormData({ ...formData, description: e.target.value })}
               className="w-full px-4 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 rounded-lg focus:ring-2 focus:ring-primary-500 outline-none resize-none"
-              placeholder="e.g. Bought tomatoes and onions from local market"
+              maxLength={500}
+              placeholder="e.g. Monthly electricity bill"
             ></textarea>
           </div>
 
           <div className="pt-2">
-            <button type="submit" className="w-full py-3 bg-gradient-to-r from-primary-600 via-orange-500 to-amber-500 hover:from-primary-700 hover:via-orange-600 hover:to-amber-600 active:scale-98 text-white font-bold rounded-xl shadow-md hover:shadow-lg transition-all duration-200">
-              Save Expense
+            <button type="submit" disabled={saving} className="w-full rounded-xl bg-primary-600 py-3 font-bold text-white shadow-sm transition-colors hover:bg-primary-700 disabled:cursor-not-allowed disabled:opacity-50">
+              {saving ? 'Saving…' : 'Save Expense'}
             </button>
           </div>
         </form>

@@ -20,6 +20,7 @@ import {
   apiGetDeliveriesForMonth,
   apiGetExpenses,
   apiAddExpense,
+  apiUpdateExpense,
   apiDeleteExpense,
   apiGetPayments,
   apiGetPaymentsByCustomer,
@@ -71,6 +72,8 @@ export const getDeliveriesForMonth = (monthPrefix) =>
 export const getExpenses = () => apiGetExpenses();
 
 export const addExpense = (expense) => apiAddExpense(expense);
+
+export const updateExpense = (id, expense) => apiUpdateExpense(id, expense);
 
 export const deleteExpense = (id) => apiDeleteExpense(id);
 

@@ -9,18 +9,52 @@
  */
 
 const BASE = '/api';
+const IS_DEV = Boolean(import.meta.env?.DEV);
+
+function clearExpiredSession() {
+  localStorage.removeItem('auth_token');
+  localStorage.removeItem('app_role');
+  localStorage.removeItem('app_display_name');
+  localStorage.removeItem('is_authenticated');
+  sessionStorage.removeItem('is_authenticated');
+  if (typeof window !== 'undefined') window.location.assign('/');
+}
+
+function createApiError(status, body) {
+  const err = body && typeof body === 'object' ? body : {};
+  const message = status === 502
+    ? IS_DEV
+      ? 'The local gym API is not responding. Run `npm run dev` to start the frontend and API together.'
+      : 'The gym service is temporarily unavailable. Please try again.'
+    : err.error || `HTTP ${status}`;
+  const error = new Error(message);
+  error.status = status;
+  error.code = err.code;
+  return error;
+}
 
 async function request(method, path, body) {
   const opts = {
     method,
     headers: { 'Content-Type': 'application/json' },
   };
+  const token = localStorage.getItem('auth_token');
+  if (token) opts.headers.Authorization = `Bearer ${token}`;
   if (body !== undefined) opts.body = JSON.stringify(body);
 
-  const res = await fetch(`${BASE}${path}`, opts);
+  let res;
+  try {
+    res = await fetch(`${BASE}${path}`, opts);
+  } catch (error) {
+    if (error instanceof TypeError && IS_DEV) {
+      throw new Error('Cannot reach the local gym API. Run `npm run dev` to start the frontend and API together.');
+    }
+    throw error;
+  }
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(err.error || `HTTP ${res.status}`);
+    const body = await res.json().catch(() => ({}));
+    if (res.status === 401 && !path.startsWith('/auth/')) clearExpiredSession();
+    throw createApiError(res.status, body);
   }
   return res.json();
 }
@@ -35,8 +69,128 @@ const del  = (path)        => request('DELETE', path);
 
 export const apiGetGymResource = (resource) =>
   get(`/gym/${encodeURIComponent(resource)}`);
-export const apiGetGymDashboard = (date) =>
-  get(`/gym/dashboard?date=${encodeURIComponent(date)}`);
+
+const dashboardNumberFields = [
+  'activeMembers',
+  'totalMembers',
+  'inactiveMembers',
+  'todayVisits',
+  'todayAttendance',
+  'membersNotCheckedIn',
+  'activeTrainers',
+  'classesScheduledToday',
+  'monthlyCollections',
+  'monthlyRevenue',
+  'pendingPayments',
+  'pendingPaymentCount',
+  'monthlyExpenses',
+  'netBalance',
+  'netProfit',
+  'previousRevenue',
+  'previousExpenses',
+  'previousNetProfit',
+  'pendingSubscriptionCount',
+  'newMembers',
+  'newMembersPrevious',
+  'periodCheckIns',
+  'periodUniqueMembers',
+  'previousPeriodCheckIns',
+  'previousPeriodUniqueMembers',
+  'activePercentage',
+  'totalMembersPrevious',
+  'activeMembersPrevious',
+  'recentTransactionsTotal',
+];
+
+function validateGymDashboard(data) {
+  const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (!isRecord(data)
+    || dashboardNumberFields.some(field => !Number.isFinite(data[field]))
+    || !isRecord(data.period)
+    || typeof data.period.from !== 'string'
+    || typeof data.period.to !== 'string'
+    || !['day', 'week', 'month'].includes(data.period.grouping)
+    || typeof data.gymName !== 'string'
+    || typeof data.currency !== 'string'
+    || !isRecord(data.equipmentAlerts)
+    || !Number.isFinite(data.equipmentAlerts.needsMaintenance)
+    || !Number.isFinite(data.equipmentAlerts.damagedOrUnavailable)
+    || !Array.isArray(data.recentVisits)
+    || data.recentVisits.some(visit => !isRecord(visit)
+      || typeof visit.id !== 'string'
+      || typeof visit.memberName !== 'string'
+      || typeof visit.memberCode !== 'string')
+    || !Array.isArray(data.recentTransactions)
+    || data.recentTransactions.some(transaction => !isRecord(transaction)
+      || typeof transaction.id !== 'string'
+      || typeof transaction.memberCode !== 'string'
+      || transaction.type !== 'membership_payment'
+      || typeof transaction.date !== 'string'
+      || !Number.isFinite(transaction.amount)
+      || typeof transaction.method !== 'string'
+      || typeof transaction.paymentType !== 'string'
+      || typeof transaction.status !== 'string'
+      || typeof transaction.memberName !== 'string')
+    || !Array.isArray(data.upcomingMembershipExpiries)
+    || !Array.isArray(data.activity)
+    || !Array.isArray(data.statusBreakdown)
+    || !Array.isArray(data.planDistribution)
+    || !Array.isArray(data.expenseBreakdown)
+    || !Array.isArray(data.revenueTrend)
+    || !Array.isArray(data.attendanceTrend)
+    || !Array.isArray(data.membershipTrend)) {
+    throw new Error('Dashboard data is incomplete or invalid. Please try again.');
+  }
+  if (data.upcomingMembershipExpiries.some(expiry => !isRecord(expiry)
+    || typeof expiry.id !== 'string'
+    || typeof expiry.memberName !== 'string'
+    || typeof expiry.memberCode !== 'string'
+    || typeof expiry.endDate !== 'string'
+    || !Number.isFinite(expiry.daysRemaining))) {
+    throw new Error('Dashboard data is incomplete or invalid. Please try again.');
+  }
+  if (data.revenueTrend.some(point => !isRecord(point)
+    || typeof point.label !== 'string'
+    || !Number.isFinite(point.revenue)
+    || !Number.isFinite(point.previousRevenue))
+    || data.attendanceTrend.some(point => !isRecord(point)
+      || typeof point.label !== 'string'
+      || !Number.isFinite(point.checkIns)
+      || !Number.isFinite(point.uniqueMembers))
+    || data.membershipTrend.some(point => !isRecord(point)
+      || typeof point.label !== 'string'
+      || !Number.isFinite(point.newMembers)
+      || !Number.isFinite(point.renewals)
+      || !Number.isFinite(point.activeMembers)
+      || !Number.isFinite(point.expiredMembers))) {
+    throw new Error('Dashboard analytics are incomplete or invalid. Please try again.');
+  }
+  return data;
+}
+
+export async function apiGetGymDashboard(filters) {
+  try {
+    const query = typeof filters === 'string' ? { date: filters } : filters || {};
+    const params = new URLSearchParams(Object.entries(query)
+      .filter(([, value]) => value !== undefined && value !== null)
+      .map(([key, value]) => [key, String(value)]));
+    return validateGymDashboard(await get(`/gym/dashboard?${params}`));
+  } catch (error) {
+    if (error.status === 404) {
+      throw new Error('The dashboard API is unavailable. Please retry or contact your administrator.');
+    }
+    if (error.status === 429 || error.status >= 500) {
+      throw new Error('The gym service is temporarily unavailable. Please try again.');
+    }
+    if (error instanceof TypeError) {
+      throw new Error('Unable to connect to the gym service. Check your connection and try again.');
+    }
+    if (error instanceof SyntaxError) {
+      throw new Error('The gym service returned an invalid response. Please try again.');
+    }
+    throw error;
+  }
+}
 export const apiAddGymResource = (resource, data) =>
   post(`/gym/${encodeURIComponent(resource)}`, data);
 export const apiUpdateGymResource = (resource, data) =>
@@ -49,6 +203,56 @@ export const apiGetGymMemberStats = () =>
   get('/gym/members/stats');
 export const apiGetGymMember = (id) =>
   get(`/gym/members/${encodeURIComponent(id)}`);
+export const apiGetGymDietPlans = () =>
+  get('/gym/diet-plans');
+export const apiCreateGymDietPlan = (data) =>
+  post('/gym/diet-plans', data);
+export const apiUpdateGymDietPlan = (id, data) =>
+  patch(`/gym/diet-plans/${encodeURIComponent(id)}`, data);
+export const apiArchiveGymDietPlan = (id) =>
+  del(`/gym/diet-plans/${encodeURIComponent(id)}`);
+export const apiGetMemberDietPlans = (memberId) =>
+  get(`/gym/members/${encodeURIComponent(memberId)}/diet-plans`);
+export const apiAssignMemberDietPlan = (memberId, data) =>
+  post(`/gym/members/${encodeURIComponent(memberId)}/diet-plans`, data);
+export const apiGetStaff = () =>
+  get('/gym/staff');
+export const apiGetStaffRoles = () =>
+  get('/gym/staff/roles');
+export const apiSeedRoleDemoAccounts = () =>
+  post('/gym/staff/demo-seed', {});
+export const apiCreateStaff = (data) =>
+  post('/gym/staff', data);
+export const apiUpdateStaff = (id, data) =>
+  patch(`/gym/staff/${encodeURIComponent(id)}`, data);
+export const apiDeleteStaff = (id) =>
+  del(`/gym/staff/${encodeURIComponent(id)}`);
+export const apiSendStaffCredentialEmail = (id, pin, signInUrl) =>
+  post(`/gym/staff/${encodeURIComponent(id)}/credentials-email`, { pin, signInUrl });
+export const apiGetStaffAttendance = (params = {}) =>
+  get(`/gym/staff/attendance?${new URLSearchParams(params)}`);
+export const apiCheckInStaff = (staffId) =>
+  post('/gym/staff/attendance/check-in', { staffId });
+export const apiCheckOutStaff = (attendanceId) =>
+  post('/gym/staff/attendance/check-out', { attendanceId });
+export const apiGetStaffLeaveRequests = () =>
+  get('/gym/staff/leave-requests');
+export const apiCreateStaffLeaveRequest = (data) =>
+  post('/gym/staff/leave-requests', data);
+export const apiReviewStaffLeaveRequest = (id, status) =>
+  patch(`/gym/staff/leave-requests/${encodeURIComponent(id)}`, { status });
+export const apiGetStaffPayroll = () =>
+  get('/gym/staff/payroll');
+export const apiCreateStaffPayroll = (data) =>
+  post('/gym/staff/payroll', data);
+export const apiMarkStaffPayrollPaid = (id) =>
+  patch(`/gym/staff/payroll/${encodeURIComponent(id)}/pay`, {});
+export const apiGetStaffShifts = () =>
+  get('/gym/staff/shifts');
+export const apiCreateStaffShift = (data) =>
+  post('/gym/staff/shifts', data);
+export const apiDeleteStaffShift = (id) =>
+  del(`/gym/staff/shifts/${encodeURIComponent(id)}`);
 export const apiCreateGymMember = (data) =>
   post('/gym/members', data);
 export const apiUpdateGymMember = (id, data) =>
@@ -63,6 +267,8 @@ export const apiGetMembershipPlans = (params = {}) =>
   get(`/gym/membership-plans?${new URLSearchParams(params)}`);
 export const apiGetMembershipPlanStats = () =>
   get('/gym/membership-plans/stats');
+export const apiGetMembershipBillingDues = () =>
+  get('/gym/memberships/billing');
 export const apiGetMembershipPlan = (id) =>
   get(`/gym/membership-plans/${encodeURIComponent(id)}`);
 export const apiCreateMembershipPlan = (data) =>
@@ -108,21 +314,39 @@ export const apiScanMemberQr = (qrToken) =>
 export const apiGenerateMemberQr = (memberId) =>
   post('/gym/attendance/qr/generate', { memberId });
 export async function apiDownloadAttendanceCsv(params) {
-  const query = new URLSearchParams(params);
-  const response = await fetch(`${BASE}/gym/attendance/history/export?${query}`);
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ error: response.statusText }));
-    throw new Error(error.error || `HTTP ${response.status}`);
-  }
-  const blob = await response.blob();
+  const { blob, filename } = await apiGetAttendanceCsv(params);
   const downloadUrl = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = downloadUrl;
-  link.download = response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] || 'attendance.csv';
+  link.download = filename;
   document.body.appendChild(link);
   link.click();
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+}
+
+export async function apiGetAttendanceCsv(params) {
+  const query = new URLSearchParams(params);
+  const headers = {};
+  const token = localStorage.getItem('auth_token');
+  if (token) headers.Authorization = `Bearer ${token}`;
+  let response;
+  try {
+    response = await fetch(`${BASE}/gym/attendance/history/export?${query}`, { headers });
+  } catch (error) {
+    if (error instanceof TypeError && IS_DEV) {
+      throw new Error('Cannot reach the local gym API. Run `npm run dev` to start the frontend and API together.');
+    }
+    throw error;
+  }
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({ error: response.statusText }));
+    if (response.status === 401) clearExpiredSession();
+    throw createApiError(response.status, body);
+  }
+  const blob = await response.blob();
+  const filename = response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] || 'attendance.csv';
+  return { blob, filename };
 }
 
 // ─── Customers ────────────────────────────────────────────────────────────────
@@ -146,6 +370,7 @@ export const apiGetDeliveriesForMonth    = (prefix)      => get(`/deliveries/mon
 
 export const apiGetExpenses    = ()      => get('/expenses');
 export const apiAddExpense     = (data)  => post('/expenses', data);
+export const apiUpdateExpense  = (id, data) => put(`/expenses/${encodeURIComponent(id)}`, data);
 export const apiDeleteExpense  = (id)    => del(`/expenses/${id}`);
 
 // ─── Payments ─────────────────────────────────────────────────────────────────
@@ -158,8 +383,9 @@ export const apiAddPayment            = (data)       => post('/payments', data);
 
 export const apiGetAuthStatus = ()             => get('/auth/status');
 export const apiSetupAuth     = (username, pin) => post('/auth/setup', { username, pin });
-export const apiLoginAuth     = (pin)           => post('/auth/login', { pin });
-export const apiResetAuth     = ()             => post('/auth/reset', {});
+export const apiLoginAuth     = (username, pin) => post('/auth/login', { username, pin });
+export const apiLogoutAuth    = ()             => post('/auth/logout', {});
+export const apiResetAuth     = (pin)          => post('/auth/reset', { pin });
 
 // ─── SMS (Fast2SMS) ───────────────────────────────────────────────────────────
 

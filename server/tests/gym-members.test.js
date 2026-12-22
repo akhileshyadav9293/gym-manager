@@ -1,518 +1,734 @@
 const assert = require('node:assert/strict');
+const fsSync = require('node:fs');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
 const test = require('node:test');
+const nodemailer = require('nodemailer');
 
-process.env.TURSO_DATABASE_URL = 'file::memory:';
-delete process.env.TURSO_AUTH_TOKEN;
+const dataDirectory = fsSync.mkdtempSync(path.join(os.tmpdir(), 'fitgm-json-test-'));
+process.env.LOCAL_DATA_DIR = dataDirectory;
 
 const express = require('express');
-const { db, initDB } = require('../db/database');
-const gymRoutes = require('../routes/gym');
+const { initializeLocalData, dataFile, updateState } = require('../lib/jsonStore');
+const gymRoutes = require('../routes/gymJson');
+const authRoutes = require('../routes/auth');
+const expensesRoutes = require('../routes/expenses');
+const paymentsRoutes = require('../routes/payments');
+const smsRoutes = require('../routes/sms');
+const { authenticateRequest } = require('../lib/authSessions');
+const { authorizeApiRequest } = require('../lib/roleAccess');
 
-function shiftDate(days) {
-  const date = new Date();
-  date.setDate(date.getDate() + days);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-}
-
-test('member registration, filtering, profile, renewal, status, attendance, and archive', async t => {
-  await db.execute(`CREATE TABLE gym_members (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    phone TEXT DEFAULT '',
-    email TEXT DEFAULT '',
-    membershipPlanId TEXT DEFAULT '',
-    startDate TEXT DEFAULT '',
-    endDate TEXT DEFAULT '',
-    status TEXT DEFAULT 'active',
-    trainerId TEXT DEFAULT '',
-    emergencyContact TEXT DEFAULT '',
-    notes TEXT DEFAULT '',
-    qrToken TEXT DEFAULT '',
-    createdAt TEXT,
-    updatedAt TEXT
-  )`);
-  await db.execute({
-    sql: `INSERT INTO gym_members (id, name, createdAt, updatedAt)
-      VALUES ('legacy-member', 'Legacy Member', '2020-01-01', '2020-01-01')`,
-  });
-  await db.execute(`CREATE TABLE gym_plans (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    durationDays INTEGER DEFAULT 30,
-    price REAL DEFAULT 0,
-    description TEXT DEFAULT '',
-    active INTEGER DEFAULT 1,
-    createdAt TEXT,
-    updatedAt TEXT
-  )`);
-  await db.execute({
-    sql: `INSERT INTO gym_plans (id, name, durationDays, price, active, createdAt, updatedAt)
-      VALUES ('legacy-plan', 'Legacy Monthly', 30, 500, 1, '2020-01-01', '2020-01-01')`,
-  });
-  await db.execute(`CREATE TABLE gym_member_subscriptions (
-    id TEXT PRIMARY KEY,
-    memberId TEXT NOT NULL,
-    membershipPlanId TEXT DEFAULT '',
-    membershipPlanName TEXT DEFAULT '',
-    startDate TEXT NOT NULL,
-    endDate TEXT NOT NULL,
-    amount REAL DEFAULT 0,
-    discount REAL DEFAULT 0,
-    status TEXT DEFAULT 'active',
-    createdAt TEXT NOT NULL,
-    updatedAt TEXT NOT NULL,
-    FOREIGN KEY (memberId) REFERENCES gym_members(id)
-  )`);
-  await db.execute({
-    sql: `INSERT INTO gym_member_subscriptions
-      (id, memberId, membershipPlanId, membershipPlanName, startDate, endDate, amount, discount, status, createdAt, updatedAt)
-      VALUES ('legacy-subscription', 'legacy-member', 'legacy-plan', 'Legacy Monthly', '2020-01-01', '2020-01-30', 500, 50, 'active', '2020-01-01', '2020-01-01')`,
-  });
-  await db.execute(`CREATE TABLE gym_attendance (
-    id TEXT PRIMARY KEY,
-    memberId TEXT NOT NULL,
-    date TEXT NOT NULL,
-    checkIn TEXT NOT NULL,
-    checkOut TEXT DEFAULT '',
-    status TEXT DEFAULT 'present',
-    UNIQUE(memberId, date)
-  )`);
-  await db.execute({
-    sql: `INSERT INTO gym_attendance (id, memberId, date, checkIn, checkOut, status)
-      VALUES ('legacy-visit', 'legacy-member', '2020-01-01',
-        '2020-01-01T10:00:00.000Z', '2020-01-01T11:00:00.000Z', 'present')`,
-  });
-  await db.execute({
-    sql: `INSERT INTO gym_attendance (id, memberId, date, checkIn, checkOut, status)
-      VALUES ('legacy-open-old', 'legacy-member', '2020-01-02', '2020-01-02T10:00:00.000Z', '', 'present'),
-             ('legacy-open-new', 'legacy-member', '2020-01-03', '2020-01-03T10:00:00.000Z', '', 'present')`,
-  });
-  await initDB();
-  const migratedPlan = await db.execute("SELECT basePrice, durationType, durationValue FROM gym_plans WHERE id = 'legacy-plan'");
-  assert.deepEqual({
-    basePrice: migratedPlan.rows[0].basePrice,
-    durationType: migratedPlan.rows[0].durationType,
-    durationValue: migratedPlan.rows[0].durationValue,
-  }, { basePrice: 500, durationType: 'days', durationValue: 30 });
-  const migratedSubscription = await db.execute(`
-    SELECT baseAmount, discountAmount, finalAmount, paidAmount, paymentStatus
-    FROM gym_member_subscriptions WHERE id = 'legacy-subscription'
-  `);
-  assert.deepEqual({
-    baseAmount: migratedSubscription.rows[0].baseAmount,
-    discountAmount: migratedSubscription.rows[0].discountAmount,
-    finalAmount: migratedSubscription.rows[0].finalAmount,
-    paidAmount: migratedSubscription.rows[0].paidAmount,
-    paymentStatus: migratedSubscription.rows[0].paymentStatus,
-  }, { baseAmount: 500, discountAmount: 50, finalAmount: 450, paidAmount: 0, paymentStatus: 'unpaid' });
-  const migratedVisit = await db.execute({
-    sql: "SELECT * FROM gym_attendance WHERE id = 'legacy-visit'",
-  });
-  assert.equal(migratedVisit.rows[0].status, 'checked_out');
-  assert.equal(migratedVisit.rows[0].durationMinutes, 60);
-  assert.equal(migratedVisit.rows[0].attendanceMethod, 'manual');
-  const migratedOpenVisits = await db.execute({
-    sql: "SELECT id, status FROM gym_attendance WHERE id IN ('legacy-open-old', 'legacy-open-new') ORDER BY id",
-  });
-  assert.deepEqual(migratedOpenVisits.rows.map(row => [row.id, row.status]), [
-    ['legacy-open-new', 'checked_in'],
-    ['legacy-open-old', 'checked_out'],
-  ]);
-  await db.execute("DELETE FROM gym_attendance WHERE memberId = 'legacy-member'");
-  await db.execute({
-    sql: "UPDATE gym_members SET deletedAt = '2020-01-02T00:00:00.000Z' WHERE id = 'legacy-member'",
-  });
-
+test('gym APIs persist members, attendance, membership payments, finance, and settings as JSON', async t => {
+  await initializeLocalData();
   const app = express();
   app.use(express.json());
+  app.use('/api/auth', authRoutes);
+  app.use('/api', authenticateRequest, authorizeApiRequest);
   app.use('/api/gym', gymRoutes);
+  app.use('/api/expenses', expensesRoutes);
+  app.use('/api/payments', paymentsRoutes);
+  app.use('/api/sms', smsRoutes);
+
   const server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
-  const baseUrl = `http://127.0.0.1:${server.address().port}/api/gym`;
+  t.after(async () => {
+    await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    await fs.rm(dataDirectory, { recursive: true, force: true });
+  });
+
+  const baseUrl = `http://127.0.0.1:${server.address().port}/api`;
+  let authToken = '';
   const request = async (route, method = 'GET', body) => {
     const response = await fetch(`${baseUrl}${route}`, {
       method,
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+      },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const json = await response.json();
     return { status: response.status, json };
   };
-  t.after(async () => {
-    await new Promise((resolve, reject) => server.close(err => err ? reject(err) : resolve()));
-    await db.close();
-  });
 
-  const planId = 'test-plan';
-  await db.execute({
-    sql: `INSERT INTO gym_plans (id, name, durationDays, price, active, createdAt, updatedAt)
-      VALUES (?, ?, ?, ?, 1, ?, ?)`,
-    args: [planId, 'Monthly', 30, 500, new Date().toISOString(), new Date().toISOString()],
-  });
+  assert.equal((await request('/gym/membership-plans')).status, 401);
+  const setup = await request('/auth/setup', 'POST', { username: 'Test Admin', pin: '1234' });
+  assert.equal(setup.status, 201);
+  authToken = setup.json.token;
+  assert.equal((await request('/sms/send', 'POST', { phone: '0000000000', message: 'Test' })).status, 400);
+  const originalSmsKey = process.env.FAST2SMS_API_KEY;
+  const originalFetch = global.fetch;
+  const providerAuthorizations = [];
+  try {
+    process.env.FAST2SMS_API_KEY = 'stale-environment-key';
+    global.fetch = (url, options) => {
+      if (String(url).includes('fast2sms.com')) {
+        providerAuthorizations.push(options.headers.authorization);
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({ return: false, message: ['Invalid Authentication, Please Check Your API Key'] }),
+        });
+      }
+      return originalFetch(url, options);
+    };
 
-  const managedPlan = await request('/membership-plans', 'POST', {
-    name: 'Quarterly Plus',
-    code: 'QUARTERLY-PLUS',
-    category: 'premium',
-    durationType: 'months',
-    durationValue: 3,
-    basePrice: 1000,
-    discountType: 'percentage',
-    discountValue: 10,
-    taxRate: 18,
-    taxInclusive: false,
-    benefits: [{ name: 'Group classes', included: true, usageLimit: 12 }],
-    maxMembers: 1,
-    allowRenewal: true,
-    activationPolicy: 'paid_only',
-  });
-  assert.equal(managedPlan.status, 201);
-  const managedPlanId = managedPlan.json.id;
-  assert.equal(managedPlan.json.durationDays, 90);
-  assert.equal(managedPlan.json.benefits[0].name, 'Group classes');
-  const pricingPreview = await request(`/membership-plans/${managedPlanId}`);
-  assert.deepEqual(pricingPreview.json.pricing, {
-    baseAmount: 1000,
-    discountAmount: 100,
-    taxAmount: 162,
-    finalAmount: 1062,
-    taxRate: 18,
-    taxInclusive: false,
-  });
-  assert.equal((await request('/membership-plans', 'POST', {
-    name: 'Invalid discount',
+    const savedKey = await request('/sms/config', 'POST', { apiKey: 'replacement-key-123' });
+    assert.equal(savedKey.status, 200);
+    const smsConfig = await request('/sms/config');
+    assert.equal(smsConfig.json.keySource, 'settings');
+    assert.equal(smsConfig.json.credentialValid, false);
+    assert.match(smsConfig.json.validationMessage, /rejected this API key/i);
+
+    const rejectedSend = await request('/sms/send', 'POST', { phone: '9876543210', message: 'Test bill' });
+    assert.equal(rejectedSend.status, 401);
+    assert.equal(rejectedSend.json.code, 'FAST2SMS_INVALID_KEY');
+    assert.equal(providerAuthorizations.every(key => key === 'replacement-key-123'), true);
+  } finally {
+    global.fetch = originalFetch;
+    if (originalSmsKey === undefined) delete process.env.FAST2SMS_API_KEY;
+    else process.env.FAST2SMS_API_KEY = originalSmsKey;
+  }
+
+  const login = await request('/auth/login', 'POST', { username: 'Test Admin', pin: '1234' });
+  assert.equal(login.json.success, true);
+  assert.ok(login.json.token);
+  authToken = login.json.token;
+
+  const plan = await request('/gym/membership-plans', 'POST', {
+    name: 'Monthly',
     durationType: 'days',
     durationValue: 30,
-    basePrice: 10,
-    discountType: 'fixed',
-    discountValue: 11,
+    basePrice: 500,
+    discountType: 'none',
+    taxRate: 0,
+    taxInclusive: true,
+    allowRenewal: true,
+    activationPolicy: 'immediate',
+    benefits: [{ name: 'Gym access', included: true }],
+  });
+  assert.equal(plan.status, 201);
+  assert.equal(plan.json.benefits[0].name, 'Gym access');
+
+  const date = new Date().toISOString().slice(0, 10);
+  const emptyDashboard = await request(`/gym/dashboard?date=${date}`);
+  assert.equal(emptyDashboard.status, 200);
+  assert.equal(emptyDashboard.json.totalMembers, 0);
+  assert.equal(emptyDashboard.json.inactiveMembers, 0);
+  assert.equal(emptyDashboard.json.todayAttendance, 0);
+  assert.equal(emptyDashboard.json.monthlyRevenue, 0);
+  assert.equal(emptyDashboard.json.pendingPayments, 0);
+  assert.equal(emptyDashboard.json.monthlyExpenses, 0);
+  assert.equal(emptyDashboard.json.netProfit, 0);
+  assert.deepEqual(emptyDashboard.json.upcomingMembershipExpiries, []);
+  assert.deepEqual(emptyDashboard.json.recentTransactions, []);
+  assert.deepEqual(emptyDashboard.json.revenueTrend[0].revenue, 0);
+  assert.equal(emptyDashboard.json.activity.length, 0);
+
+  const trainer = await request('/gym/trainers', 'POST', { name: 'Coach', status: 'ACTIVE' });
+  assert.equal(trainer.status, 201);
+  assert.equal((await request('/gym/trainers')).json[0].name, 'Coach');
+  const trainerClass = await request('/gym/classes', 'POST', {
+    name: 'Coach Strength Class',
+    trainerId: trainer.json.id,
+    schedule: 'Mon · 7:00 AM',
+    status: 'active',
+  });
+  assert.equal(trainerClass.status, 201);
+  const unassignedClass = await request('/gym/classes', 'POST', {
+    name: 'Unassigned Class',
+    schedule: 'Tue · 7:00 AM',
+    status: 'active',
+  });
+  assert.equal(unassignedClass.status, 201);
+  const staffRoles = await request('/gym/staff/roles');
+  assert.ok(staffRoles.json.some(role => role.name === 'Accountant'));
+  const trainerRole = staffRoles.json.find(role => role.name === 'Trainer');
+  assert.ok(trainerRole.suggestedAccess.includes('Membership plan lookup'));
+  assert.ok(trainerRole.suggestedAccess.includes('Assigned group classes'));
+  const staff = await request('/gym/staff', 'POST', {
+    name: 'Test Staff',
+    role: 'Trainer',
+    loginUsername: 'test.coach',
+    loginPin: '5678',
+    trainerId: trainer.json.id,
+    phone: '9876543210',
+    email: 'coach@example.com',
+    joiningDate: date,
+    salary: 25000,
+    status: 'active',
+  });
+  assert.equal(staff.status, 201);
+  assert.equal(staff.json.hasLogin, true);
+  assert.equal('loginPinHash' in staff.json, false);
+  assert.equal('loginPinSalt' in staff.json, false);
+  assert.equal((await request('/gym/staff', 'POST', {
+    name: 'Missing Email User',
+    role: 'Manager',
+    loginUsername: 'missing.email',
+    loginPin: '1234',
+    phone: '9876543214',
   })).status, 400);
-  const planUpdate = await request(`/membership-plans/${managedPlanId}`, 'PATCH', { description: 'Updated package' });
-  assert.equal(planUpdate.status, 200);
-  assert.equal(planUpdate.json.description, 'Updated package');
-  const duplicatePlan = await request(`/membership-plans/${managedPlanId}/duplicate`, 'POST', {});
-  assert.equal(duplicatePlan.status, 201);
-  assert.notEqual(duplicatePlan.json.id, managedPlanId);
-  assert.notEqual(duplicatePlan.json.code, managedPlan.json.code);
-  assert.equal((await request(`/membership-plans/${duplicatePlan.json.id}/status`, 'PATCH', { status: 'inactive' })).json.active, 0);
-  assert.equal((await request(`/membership-plans/${duplicatePlan.json.id}/status`, 'PATCH', { status: 'active' })).json.active, 1);
-  const managedPlanPage = await request('/membership-plans?page=1&pageSize=10&search=QUARTERLY-PLUS&sortBy=name&sortOrder=asc');
-  assert.equal(managedPlanPage.json.total, 1);
-  assert.equal(managedPlanPage.json.items[0].id, managedPlanId);
+  assert.equal((await request('/gym/staff', 'POST', {
+    name: 'Missing Phone User',
+    role: 'Manager',
+    loginUsername: 'missing.phone',
+    loginPin: '1234',
+    email: 'missing.phone@example.com',
+  })).status, 400);
+  const smtpKeys = ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASSWORD', 'SMTP_FROM', 'SMTP_SECURE'];
+  const originalSmtpConfig = Object.fromEntries(smtpKeys.map(key => [key, process.env[key]]));
+  const originalCreateTransport = nodemailer.createTransport;
+  const sentEmails = [];
+  try {
+    process.env.SMTP_HOST = 'smtp.example.com';
+    process.env.SMTP_PORT = '587';
+    process.env.SMTP_USER = 'gym@example.com';
+    process.env.SMTP_PASSWORD = 'test-password';
+    delete process.env.SMTP_FROM;
+    process.env.SMTP_SECURE = 'false';
+    nodemailer.createTransport = config => ({
+      sendMail: async message => {
+        sentEmails.push({ config, message });
+        return { messageId: 'test-message' };
+      },
+    });
 
-  const assignmentMember = await request('/members', 'POST', {
-    name: 'Plan Assignment Member',
-    phone: '+91 9876543211',
-    membershipPlanId: planId,
-    startDate: shiftDate(-100),
-    joiningDate: shiftDate(-100),
-  });
-  assert.equal(assignmentMember.status, 201, JSON.stringify(assignmentMember.json));
-  const unpaidAssignment = await request(`/members/${assignmentMember.json.id}/memberships`, 'POST', {
-    membershipPlanId: managedPlanId,
-    startDate: shiftDate(0),
-    amountPaid: 0,
-  });
-  assert.equal(unpaidAssignment.status, 201);
-  assert.equal(unpaidAssignment.json.subscription.endDate, shiftDate(89));
-  assert.equal(unpaidAssignment.json.subscription.paymentStatus, 'unpaid');
-  assert.equal(unpaidAssignment.json.subscription.subscriptionStatus, 'pending');
-  assert.equal((await request('/attendance/check-in', 'POST', { memberId: assignmentMember.json.id })).status, 409);
-  const partialMembershipPayment = await request(`/memberships/${unpaidAssignment.json.subscription.id}/payments`, 'POST', { amount: 500 });
-  assert.equal(partialMembershipPayment.status, 201);
-  assert.equal(partialMembershipPayment.json.paymentStatus, 'partial');
-  assert.equal(partialMembershipPayment.json.subscriptionStatus, 'pending');
-  const finalMembershipPayment = await request(`/memberships/${unpaidAssignment.json.subscription.id}/payments`, 'POST', { amount: 562 });
-  assert.equal(finalMembershipPayment.status, 201, JSON.stringify(finalMembershipPayment.json));
-  assert.equal(finalMembershipPayment.json.paymentStatus, 'paid');
-  assert.equal(finalMembershipPayment.json.subscriptionStatus, 'active');
-  assert.equal((await request('/attendance/check-in', 'POST', { memberId: assignmentMember.json.id })).status, 201);
-  const capacityMember = await request('/members', 'POST', {
-    name: 'Capacity Member',
-    phone: '+91 9876543299',
-    membershipPlanId: planId,
-    startDate: shiftDate(-60),
-    endDate: shiftDate(-30),
-    joiningDate: shiftDate(-60),
-  });
-  assert.equal(capacityMember.status, 201);
-  assert.equal((await request(`/members/${capacityMember.json.id}/memberships`, 'POST', {
-    membershipPlanId: managedPlanId,
-    startDate: shiftDate(0),
-  })).status, 409);
-  assert.equal((await request(`/members/${capacityMember.json.id}`, 'DELETE')).status, 200);
-  assert.equal((await request(`/members/${assignmentMember.json.id}/memberships/renew`, 'POST', {
-    membershipPlanId: managedPlanId,
-    startDate: shiftDate(0),
-  })).status, 409);
-  assert.equal((await request(`/membership-plans/${managedPlanId}/status`, 'PATCH', { status: 'inactive' })).json.active, 0);
-  const retainedSubscription = await request(`/memberships/${unpaidAssignment.json.subscription.id}`);
-  assert.equal(retainedSubscription.json.planSnapshot.name, 'Quarterly Plus');
-  assert.equal(retainedSubscription.json.finalAmount, 1062);
-  assert.equal((await request(`/membership-plans/${managedPlanId}`, 'DELETE')).status, 200);
-  assert.equal((await request(`/membership-plans/${managedPlanId}`)).status, 404);
-  assert.equal((await request(`/members/${assignmentMember.json.id}/memberships`)).json.length, 2);
+    const sentCredentialEmail = await request(`/gym/staff/${staff.json.id}/credentials-email`, 'POST', {
+      pin: '5678',
+      signInUrl: 'http://localhost:5173',
+    });
+    assert.equal(sentCredentialEmail.status, 200);
+    assert.equal('pin' in sentCredentialEmail.json, false);
+    assert.equal(sentEmails.length, 1);
+    assert.equal(sentEmails[0].config.secure, false);
+    assert.equal(sentEmails[0].message.to, 'coach@example.com');
+    assert.match(sentEmails[0].message.text, /Username: test\.coach/);
+    assert.match(sentEmails[0].message.text, /4-digit PIN: 5678/);
+    assert.match(sentEmails[0].message.text, /http:\/\/localhost:5173/);
+    const incorrectCredentialPin = await request(`/gym/staff/${staff.json.id}/credentials-email`, 'POST', {
+      pin: '1234',
+      signInUrl: 'http://localhost:5173',
+    });
+    assert.equal(incorrectCredentialPin.status, 400);
+    assert.equal(sentEmails.length, 1);
 
-  const created = await request('/members', 'POST', {
-    name: 'Test Member',
-    phone: '+91 9876543210',
-    email: 'member@example.com',
-    membershipPlanId: planId,
-    startDate: shiftDate(-1),
-    endDate: shiftDate(60),
-    joiningDate: shiftDate(-1),
-  });
-  assert.equal(created.status, 201, JSON.stringify(created.json));
-  assert.match(created.json.memberCode, /^GYM-[A-F0-9]{12}$/);
-  assert.equal(created.json.status, 'active');
-  const memberId = created.json.id;
-
-  const page = await request('/members?page=1&pageSize=1&search=9876543210');
-  assert.equal(page.status, 200);
-  assert.equal(page.json.total, 1);
-  assert.equal(page.json.items[0].id, memberId);
-  assert.equal(page.json.items[0].membershipPlanName, 'Monthly');
-
-  const updated = await request(`/members/${memberId}`, 'PATCH', {
-    address: '12 Test Road',
-    medicalNotes: 'No known allergies',
-  });
-  assert.equal(updated.status, 200);
-  assert.equal(updated.json.address, '12 Test Road');
-  const profile = await request(`/members/${memberId}`);
-  assert.equal(profile.json.member.address, '12 Test Road');
-  assert.ok(profile.json.audit.some(entry => entry.action === 'updated'));
-  assert.equal(profile.json.memberships.length, 1);
-
-  const suspended = await request(`/members/${memberId}/status`, 'PATCH', { status: 'suspended' });
-  assert.equal(suspended.json.status, 'suspended');
-  const deniedCheckIn = await request('/attendance/check-in', 'POST', { memberId });
-  assert.equal(deniedCheckIn.status, 409);
-  assert.equal((await request('/members/stats')).json.suspendedMembers, 1);
-  const activated = await request(`/members/${memberId}/status`, 'PATCH', { status: 'active' });
-  assert.equal(activated.json.status, 'active');
-
-  const renewed = await request(`/members/${memberId}/renew`, 'POST', {
-    membershipPlanId: planId,
-    startDate: shiftDate(29),
-    additionalDiscount: 50,
-    amountPaid: 450,
-  });
-  assert.equal(renewed.status, 201, JSON.stringify(renewed.json));
-  assert.equal(renewed.json.payment.amount, 450);
-  assert.equal(renewed.json.member.status, 'active');
-  const renewedProfile = await request(`/members/${memberId}`);
-  assert.equal(renewedProfile.json.memberships.length, 2);
-  assert.equal(renewedProfile.json.memberships.filter(item => item.status === 'active').length, 1);
-  assert.equal(renewedProfile.json.memberships.filter(item => item.status === 'pending').length, 1);
-  assert.equal(renewedProfile.json.payments.length, 1);
-
-  const missingMemberCheckIn = await request('/attendance/check-in', 'POST', { memberId: 'missing-member' });
-  assert.equal(missingMemberCheckIn.status, 404);
-  const checkedIn = await request('/attendance/check-in', 'POST', { memberId });
-  assert.equal(checkedIn.status, 201);
-  assert.equal(checkedIn.json.attendance.status, 'checked_in');
-  assert.equal(checkedIn.json.attendance.attendanceMethod, 'manual');
-  assert.equal(checkedIn.json.attendance.date, shiftDate(0));
-  assert.ok(checkedIn.json.attendance.checkIn);
-  assert.equal((await request('/attendance/check-in', 'POST', { memberId })).status, 409);
-  await db.execute({
-    sql: 'UPDATE gym_attendance SET checkIn = ? WHERE id = ?',
-    args: [new Date(Date.now() - 90_000).toISOString(), checkedIn.json.attendance.id],
-  });
-  const checkedOut = await request('/attendance/check-out', 'POST', { attendanceId: checkedIn.json.attendance.id });
-  assert.equal(checkedOut.status, 200);
-  assert.equal(checkedOut.json.attendance.status, 'checked_out');
-  assert.ok(checkedOut.json.attendance.durationMinutes >= 1);
-  assert.equal((await request('/attendance/check-out', 'POST', { attendanceId: checkedIn.json.attendance.id })).status, 409);
-  assert.equal((await request('/attendance/check-out', 'POST', { attendanceId: 'missing-attendance' })).status, 404);
-  assert.equal((await request(`/members/${memberId}/attendance`)).json.length, 1);
-
-  const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  const today = new Date();
-  const todayName = weekdays[today.getDay()];
-  const nextDayName = weekdays[(today.getDay() + 1) % weekdays.length];
-  await db.execute({
-    sql: `INSERT INTO gym_trainers (id, name, status, createdAt, updatedAt)
-      VALUES ('test-trainer', 'Test Trainer', 'active', ?, ?)`,
-    args: [new Date().toISOString(), new Date().toISOString()],
-  });
-  await db.execute({
-    sql: `INSERT INTO gym_classes (id, name, schedule, status, createdAt, updatedAt)
-      VALUES ('test-class-today', 'Test Class Today', ?, 'active', ?, ?),
-             ('test-class-tomorrow', 'Test Class Tomorrow', ?, 'active', ?, ?)`,
-    args: [
-      `${todayName} · 7:00 AM`,
-      new Date().toISOString(),
-      new Date().toISOString(),
-      `${nextDayName} · 7:00 AM`,
-      new Date().toISOString(),
-      new Date().toISOString(),
-    ],
-  });
-  await db.execute({
-    sql: `INSERT INTO gym_equipment (id, name, condition, createdAt, updatedAt)
-      VALUES ('test-equipment-maintenance', 'Treadmill', 'needs maintenance', ?, ?),
-             ('test-equipment-unavailable', 'Bike', 'out of service', ?, ?)`,
-    args: [
-      new Date().toISOString(),
-      new Date().toISOString(),
-      new Date().toISOString(),
-      new Date().toISOString(),
-    ],
-  });
-  await db.execute({
-    sql: `INSERT INTO expenses (id, amount, category, description, date, createdAt)
-      VALUES ('test-expense', 125, 'supplies', 'Test expense', ?, ?)`,
-    args: [shiftDate(0), new Date().toISOString()],
-  });
-  const dashboard = await request(`/dashboard?date=${shiftDate(0)}`);
-  assert.equal(dashboard.status, 200);
-  assert.deepEqual({
-    activeMembers: dashboard.json.activeMembers,
-    totalMembers: dashboard.json.totalMembers,
-    todayVisits: dashboard.json.todayVisits,
-    membersNotCheckedIn: dashboard.json.membersNotCheckedIn,
-    activeTrainers: dashboard.json.activeTrainers,
-    classesScheduledToday: dashboard.json.classesScheduledToday,
-    needsMaintenance: dashboard.json.equipmentAlerts.needsMaintenance,
-    damagedOrUnavailable: dashboard.json.equipmentAlerts.damagedOrUnavailable,
-    monthlyCollections: dashboard.json.monthlyCollections,
-    monthlyExpenses: dashboard.json.monthlyExpenses,
-    netBalance: dashboard.json.netBalance,
-  }, {
-    activeMembers: 2,
-    totalMembers: 2,
-    todayVisits: 2,
-    membersNotCheckedIn: 0,
-    activeTrainers: 1,
-    classesScheduledToday: 1,
-    needsMaintenance: 2,
-    damagedOrUnavailable: 1,
-    monthlyCollections: 1512,
-    monthlyExpenses: 125,
-    netBalance: 1387,
-  });
-  assert.ok(dashboard.json.recentVisits.some(visit => visit.memberCode === created.json.memberCode));
-  assert.equal((await request('/dashboard?date=not-a-date')).status, 400);
-  assert.equal((await request('/dashboard?date=2026-02-31')).status, 400);
-
-  const generatedQr = await request('/attendance/qr/generate', 'POST', { memberId });
-  assert.equal(generatedQr.status, 201);
-  assert.match(generatedQr.json.qrToken, /^[a-f0-9]{64}$/);
-  assert.equal((await request(`/members/${memberId}`)).json.member.qrToken, undefined);
-  const generalMembers = await request('/members');
-  assert.equal(generalMembers.json[0].qrToken, undefined);
-  const qrCheckIn = await request('/attendance/qr/scan', 'POST', { qrToken: generatedQr.json.qrToken });
-  assert.equal(qrCheckIn.status, 201);
-  assert.equal(qrCheckIn.json.action, 'checked_in');
-  assert.equal(qrCheckIn.json.attendance.attendanceMethod, 'qr');
-  const qrCheckOut = await request('/attendance/qr/scan', 'POST', { qrToken: generatedQr.json.qrToken });
-  assert.equal(qrCheckOut.status, 200);
-  assert.equal(qrCheckOut.json.action, 'checked_out');
-  const explicitQrCheckIn = await request('/attendance/qr/check-in', 'POST', { qrToken: generatedQr.json.qrToken });
-  assert.equal(explicitQrCheckIn.status, 201);
-  const explicitQrCheckOut = await request('/attendance/qr/check-out', 'POST', { qrToken: generatedQr.json.qrToken });
-  assert.equal(explicitQrCheckOut.status, 200);
-  assert.equal((await request('/attendance/qr/scan', 'POST', { qrToken: 'invalid-token' })).status, 404);
-  let rateLimited = false;
-  for (let attempt = 0; attempt < 30 && !rateLimited; attempt += 1) {
-    const qrAttempt = await request('/attendance/qr/check-in', 'POST', { qrToken: `invalid-${attempt}` });
-    rateLimited = qrAttempt.status === 429;
+    for (const key of smtpKeys) delete process.env[key];
+    const unconfiguredCredentialEmail = await request(`/gym/staff/${staff.json.id}/credentials-email`, 'POST', {
+      pin: '5678',
+      signInUrl: 'http://localhost:5173',
+    });
+    assert.equal(unconfiguredCredentialEmail.status, 503);
+    assert.equal(unconfiguredCredentialEmail.json.code, 'SMTP_NOT_CONFIGURED');
+  } finally {
+    nodemailer.createTransport = originalCreateTransport;
+    for (const key of smtpKeys) {
+      if (originalSmtpConfig[key] === undefined) delete process.env[key];
+      else process.env[key] = originalSmtpConfig[key];
+    }
   }
-  assert.equal(rateLimited, true);
-
-  const concurrentMember = await request('/members', 'POST', {
-    name: 'Concurrent Member',
-    phone: '+91 9876543213',
-    membershipPlanId: planId,
-    startDate: shiftDate(-1),
-    endDate: shiftDate(30),
-    joiningDate: shiftDate(0),
+  assert.equal((await request('/gym/staff', 'POST', {
+    name: 'Duplicate User',
+    role: 'Manager',
+    loginUsername: 'test.coach',
+    loginPin: '1234',
+    phone: '9876543211',
+    email: 'duplicate@example.com',
+    joiningDate: date,
+    status: 'active',
+  })).status, 409);
+  assert.equal((await request('/gym/staff', 'POST', {
+    name: 'Invalid PIN User',
+    role: 'Manager',
+    loginUsername: 'invalid.pin',
+    loginPin: '12ab',
+    joiningDate: date,
+    status: 'active',
+  })).status, 400);
+  const unlinkedTrainer = await request('/gym/staff', 'POST', {
+    name: 'Unlinked Trainer',
+    role: 'Trainer',
+    loginUsername: 'unlinked.coach',
+    loginPin: '1234',
+    phone: '9876543212',
+    email: 'unlinked@example.com',
+    joiningDate: date,
+    status: 'active',
   });
-  assert.equal(concurrentMember.status, 201);
-  const concurrentCheckIns = await Promise.all([
-    request('/attendance/check-in', 'POST', { memberId: concurrentMember.json.id }),
-    request('/attendance/check-in', 'POST', { memberId: concurrentMember.json.id }),
-  ]);
-  assert.deepEqual(concurrentCheckIns.map(result => result.status).sort(), [201, 409]);
-
-  const todayRows = await request(`/attendance/today?date=${shiftDate(0)}&search=Test&page=1&pageSize=1`);
-  assert.equal(todayRows.status, 200);
-  assert.equal(todayRows.json.total, 3);
-  assert.equal(todayRows.json.items.length, 1);
-  const history = await request(`/attendance/history?from=${shiftDate(0)}&to=${shiftDate(0)}&memberId=${memberId}&method=qr&status=checked_out&page=1&pageSize=10`);
-  assert.equal(history.status, 200);
-  assert.equal(history.json.total, 2);
-  const memberHistory = await request(`/attendance/member/${memberId}?page=1&pageSize=2`);
-  assert.equal(memberHistory.json.total, 3);
-  assert.equal(memberHistory.json.items.length, 2);
-  const attendanceStats = await request(`/attendance/stats?date=${shiftDate(0)}`);
-  assert.deepEqual(attendanceStats.json, {
-    date: shiftDate(0),
-    todaysCheckIns: 5,
-    currentlyInside: 2,
-    membersNotCheckedIn: 0,
-    totalVisitsThisMonth: 5,
+  assert.equal(unlinkedTrainer.status, 201);
+  assert.ok(unlinkedTrainer.json.trainerId);
+  assert.ok((await request('/gym/trainers')).json.some(item => item.id === unlinkedTrainer.json.trainerId && item.name === 'Unlinked Trainer'));
+  await updateState(state => {
+    const account = state.staff.find(item => item.id === unlinkedTrainer.json.id);
+    delete account.loginUsername;
+    delete account.loginPinHash;
+    delete account.loginPinSalt;
+    delete account.phone;
+    delete account.email;
   });
-  await db.execute({
-    sql: 'UPDATE gym_attendance SET checkIn = ? WHERE id = ?',
-    args: [`${shiftDate(0)}T18:30:00.000Z`, checkedIn.json.attendance.id],
+  assert.equal((await request('/auth/login', 'POST', { username: 'unlinked.coach', pin: '1234' })).status, 401);
+  assert.equal((await request('/gym/staff')).json.find(item => item.id === unlinkedTrainer.json.id).hasLogin, false);
+  assert.equal((await request(`/gym/staff/${unlinkedTrainer.json.id}`, 'PATCH', {
+    loginUsername: 'unlinked.coach',
+    loginPin: '4321',
+  })).status, 400);
+  const repairedStaff = await request(`/gym/staff/${unlinkedTrainer.json.id}`, 'PATCH', {
+    loginUsername: 'unlinked.coach',
+    loginPin: '4321',
+    phone: '9876543215',
+    email: 'unlinked@example.com',
   });
-  const reports = await request(`/attendance/reports?from=${shiftDate(0)}&to=${shiftDate(0)}&timezoneOffsetMinutes=-330`);
-  assert.equal(reports.json.totalVisits, 5);
-  assert.equal(reports.json.averageDailyVisits, 5);
-  assert.equal(reports.json.mostFrequentVisitors[0].visits, 3);
-  assert.ok(reports.json.peakHours.some(period => period.hour === 0));
-  const csvResponse = await fetch(`${baseUrl}/attendance/history/export?from=${shiftDate(0)}&to=${shiftDate(0)}&memberId=${memberId}`);
-  assert.equal(csvResponse.status, 200);
-  assert.match(csvResponse.headers.get('content-type'), /text\/csv/);
-  const csv = await csvResponse.text();
-  assert.match(csv, /Member ID/);
-  assert.match(csv, new RegExp(created.json.memberCode));
-
-  const expired = await request('/members', 'POST', {
-    name: 'Expired Member',
-    phone: '+91 9876543211',
-    membershipPlanId: planId,
-    startDate: shiftDate(-90),
-    endDate: shiftDate(-60),
-    joiningDate: shiftDate(-90),
+  assert.equal(repairedStaff.status, 200);
+  assert.equal(repairedStaff.json.hasLogin, true);
+  const repairedTrainerLogin = await request('/auth/login', 'POST', { username: 'unlinked.coach', pin: '4321' });
+  assert.equal(repairedTrainerLogin.status, 200);
+  assert.equal(repairedTrainerLogin.json.trainerId, unlinkedTrainer.json.trainerId);
+  const firstDemoSeed = await request('/gym/staff/demo-seed', 'POST', {});
+  assert.equal(firstDemoSeed.status, 201);
+  assert.deepEqual(firstDemoSeed.json.accounts.map(account => account.role).sort(), ['Accountant', 'Front Desk', 'Manager', 'Trainer']);
+  const firstStaffRows = (await request('/gym/staff')).json;
+  const firstDemoRows = firstStaffRows.filter(person => person.demoSource === 'role-demo-accounts');
+  assert.equal(firstDemoRows.length, 4);
+  assert.ok(firstStaffRows.some(person => person.id === staff.json.id));
+  let firstDemoManagerToken = '';
+  for (const account of firstDemoSeed.json.accounts) {
+    assert.match(account.pin, /^\d{4}$/);
+    const demoLogin = await request('/auth/login', 'POST', { username: account.username, pin: account.pin });
+    assert.equal(demoLogin.status, 200);
+    assert.equal(demoLogin.json.role, account.role);
+    if (account.role === 'Manager') firstDemoManagerToken = demoLogin.json.token;
+  }
+  const secondDemoSeed = await request('/gym/staff/demo-seed', 'POST', {});
+  assert.equal(secondDemoSeed.status, 201);
+  assert.equal(secondDemoSeed.json.removedDemoAccounts, 4);
+  authToken = firstDemoManagerToken;
+  assert.equal((await request('/gym/staff')).status, 401);
+  authToken = login.json.token;
+  const secondStaffRows = (await request('/gym/staff')).json;
+  const secondDemoRows = secondStaffRows.filter(person => person.demoSource === 'role-demo-accounts');
+  assert.equal(secondDemoRows.length, 4);
+  assert.ok(secondStaffRows.some(person => person.id === staff.json.id));
+  const demoTrainer = secondDemoRows.find(person => person.role === 'Trainer');
+  assert.ok(demoTrainer.trainerId);
+  const demoManagerCredentials = secondDemoSeed.json.accounts.find(account => account.role === 'Manager');
+  const demoManagerLogin = await request('/auth/login', 'POST', {
+    username: demoManagerCredentials.username,
+    pin: demoManagerCredentials.pin,
   });
-  assert.equal(expired.json.status, 'expired');
-  const expiredFilter = await request('/members?page=1&pageSize=10&status=expired');
-  assert.equal(expiredFilter.json.total, 1);
-
-  const pending = await request('/members', 'POST', {
-    name: 'Pending Member',
-    phone: '+91 9876543212',
-    membershipPlanId: planId,
-    startDate: shiftDate(5),
-    endDate: shiftDate(35),
-    joiningDate: shiftDate(0),
+  assert.equal(demoManagerLogin.status, 200);
+  const demoAttendance = await request('/gym/staff/attendance/check-in', 'POST', { staffId: demoTrainer.id });
+  assert.equal(demoAttendance.status, 201);
+  const demoLeave = await request('/gym/staff/leave-requests', 'POST', {
+    staffId: demoTrainer.id,
+    startDate: date,
+    endDate: date,
+    leaveType: 'personal',
   });
-  assert.equal(pending.json.status, 'pending');
-  const deniedPendingCheckIn = await request('/attendance/check-in', 'POST', { memberId: pending.json.id });
-  assert.equal(deniedPendingCheckIn.status, 409);
+  assert.equal(demoLeave.status, 201);
+  const demoPayroll = await request('/gym/staff/payroll', 'POST', {
+    staffId: demoTrainer.id,
+    period: date.slice(0, 7),
+    amount: 30000,
+  });
+  assert.equal(demoPayroll.status, 201);
+  const demoShift = await request('/gym/staff/shifts', 'POST', {
+    staffId: demoTrainer.id,
+    date,
+    startTime: '18:00',
+    endTime: '19:00',
+  });
+  assert.equal(demoShift.status, 201);
+  for (const demoAccount of secondDemoRows) {
+    assert.equal((await request(`/gym/staff/${demoAccount.id}`, 'DELETE')).status, 200);
+  }
+  authToken = demoManagerLogin.json.token;
+  assert.equal((await request('/gym/staff')).status, 401);
+  authToken = login.json.token;
+  const afterDemoDelete = JSON.parse(await fs.readFile(dataFile, 'utf8'));
+  assert.equal(afterDemoDelete.staff.some(person => person.demoSource === 'role-demo-accounts'), false);
+  assert.equal(afterDemoDelete.staffAttendance.some(record => record.staffId === demoTrainer.id), false);
+  assert.equal(afterDemoDelete.staffLeaveRequests.some(record => record.staffId === demoTrainer.id), false);
+  assert.equal(afterDemoDelete.staffPayroll.some(record => record.staffId === demoTrainer.id), false);
+  assert.equal(afterDemoDelete.staffShifts.some(record => record.staffId === demoTrainer.id), false);
+  const { canAccessPath, hasRolePermission } = await import('../../src/lib/roleAccess.js');
+  assert.equal(canAccessPath('Front Desk', '/trainers'), true);
+  assert.equal(canAccessPath('Front Desk', '/classes'), false);
+  assert.equal(canAccessPath('Manager', '/trainers'), true);
+  assert.equal(hasRolePermission('Trainer', 'planLookup'), true);
+  assert.equal(hasRolePermission('Trainer', 'assignedClasses'), true);
+  assert.equal(hasRolePermission('Trainer', 'smsSend'), true);
+  assert.equal(hasRolePermission('Trainer', 'smsAdmin'), false);
+  assert.equal(canAccessPath('Trainer', '/diet-plans'), true);
+  assert.equal(canAccessPath('Trainer', '/classes'), true);
+  assert.equal(canAccessPath('Trainer', '/billing'), false);
+  assert.equal(hasRolePermission('Trainer', 'plans'), false);
+  assert.equal((await request('/gym/staff', 'POST', {
+    name: 'Unknown Role User',
+    role: 'Owner',
+    loginUsername: 'unknown.role',
+    loginPin: '1234',
+    joiningDate: date,
+    status: 'active',
+  })).status, 400);
+  const staffAttendance = await request('/gym/staff/attendance/check-in', 'POST', { staffId: staff.json.id });
+  assert.equal(staffAttendance.status, 201);
+  assert.equal((await request('/gym/staff/attendance/check-in', 'POST', { staffId: staff.json.id })).status, 409);
+  assert.equal((await request('/gym/staff/attendance/check-out', 'POST', { attendanceId: staffAttendance.json.id })).status, 200);
+  assert.equal((await request(`/gym/staff/attendance?date=${date}`)).json[0].staffName, 'Test Staff');
+  const leave = await request('/gym/staff/leave-requests', 'POST', {
+    staffId: staff.json.id,
+    startDate: date,
+    endDate: date,
+    leaveType: 'annual',
+    reason: 'Personal leave',
+  });
+  assert.equal(leave.status, 201);
+  assert.equal((await request(`/gym/staff/leave-requests/${leave.json.id}`, 'PATCH', { status: 'approved' })).json.status, 'approved');
+  const payrollPeriod = date.slice(0, 7);
+  const payroll = await request('/gym/staff/payroll', 'POST', { staffId: staff.json.id, period: payrollPeriod, amount: 25000 });
+  assert.equal(payroll.status, 201);
+  assert.equal((await request('/gym/staff/payroll', 'POST', { staffId: staff.json.id, period: payrollPeriod, amount: 25000 })).status, 409);
+  assert.equal((await request(`/gym/staff/payroll/${payroll.json.id}/pay`, 'PATCH', {})).json.status, 'paid');
+  const shift = await request('/gym/staff/shifts', 'POST', {
+    staffId: staff.json.id,
+    date,
+    startTime: '09:00',
+    endTime: '17:00',
+    notes: 'Morning shift',
+  });
+  assert.equal(shift.status, 201);
+  assert.equal((await request('/gym/staff/shifts', 'POST', {
+    staffId: staff.json.id,
+    date,
+    startTime: '16:00',
+    endTime: '18:00',
+  })).status, 409);
+  assert.equal((await request(`/gym/staff/shifts/${shift.json.id}`, 'DELETE')).status, 200);
+  const staffLogin = await request('/auth/login', 'POST', { username: 'test.coach', pin: '5678' });
+  assert.equal(staffLogin.status, 200);
+  const adminToken = authToken;
+  assert.equal((await request(`/gym/staff/${staff.json.id}`, 'PATCH', { status: 'inactive' })).status, 200);
+  authToken = staffLogin.json.token;
+  assert.equal((await request('/gym/members')).status, 401);
+  authToken = adminToken;
+  assert.equal((await request('/gym/staff/attendance/check-in', 'POST', { staffId: staff.json.id })).status, 409);
+  const member = await request('/gym/members', 'POST', {
+    name: 'Test Member',
+    phone: '9876543212',
+    trainerId: trainer.json.id,
+    membershipPlanId: plan.json.id,
+    startDate: date,
+    joiningDate: date,
+  });
+  assert.equal(member.status, 201);
+  assert.equal(member.json.status, 'active');
+  assert.equal(member.json.trainerName, 'Coach');
+  assert.equal('qrToken' in member.json, false);
+  const inactiveTrainer = await request('/gym/trainers', 'POST', { name: 'Inactive Coach', status: 'inactive' });
+  const rejectedTrainerAssignment = await request(`/gym/members/${member.json.id}`, 'PATCH', { trainerId: inactiveTrainer.json.id });
+  assert.equal(rejectedTrainerAssignment.status, 400);
+  const clearedTrainer = await request(`/gym/members/${member.json.id}`, 'PATCH', { trainerId: '' });
+  assert.equal(clearedTrainer.status, 200);
+  assert.equal(clearedTrainer.json.trainerName, '');
+  await request(`/gym/members/${member.json.id}`, 'PATCH', { trainerId: trainer.json.id });
 
-  const stats = await request('/members/stats');
-  assert.deepEqual({
-    totalMembers: stats.json.totalMembers,
-    activeMembers: stats.json.activeMembers,
-    expiredMembers: stats.json.expiredMembers,
-    suspendedMembers: stats.json.suspendedMembers,
-    pendingMembers: stats.json.pendingMembers,
-  }, {
-    totalMembers: 5,
-    activeMembers: 3,
-    expiredMembers: 1,
-    suspendedMembers: 0,
-    pendingMembers: 1,
+  const dietPlan = await request('/gym/diet-plans', 'POST', {
+    name: 'Balanced plan',
+    goal: 'General fitness',
+    description: 'Balanced meals for daily training.',
+    meals: 'Breakfast: oats\\nLunch: rice and vegetables',
+  });
+  assert.equal(dietPlan.status, 201);
+  const dietAssignment = await request(`/gym/members/${member.json.id}/diet-plans`, 'POST', {
+    dietPlanId: dietPlan.json.id,
+    startDate: date,
+  });
+  assert.equal(dietAssignment.status, 201);
+  assert.equal(dietAssignment.json.status, 'active');
+  assert.equal(dietAssignment.json.plan.name, 'Balanced plan');
+  assert.equal((await request(`/gym/members/${member.json.id}/diet-plans`)).json.length, 1);
+  const overlappingDietPlan = await request(`/gym/members/${member.json.id}/diet-plans`, 'POST', {
+    dietPlanId: dietPlan.json.id,
+    startDate: date,
+  });
+  assert.equal(overlappingDietPlan.status, 409);
+  assert.equal((await request(`/gym/diet-plans/${dietPlan.json.id}`, 'DELETE')).status, 200);
+  assert.equal((await request('/gym/diet-plans')).json.length, 0);
+  assert.equal((await request(`/gym/members/${member.json.id}/diet-plans`)).json[0].plan.name, 'Balanced plan');
+  const sharedDietPlan = await request('/gym/diet-plans', 'POST', { name: 'Shared role plan' });
+  assert.equal(sharedDietPlan.status, 201);
+
+  const checkIn = await request('/gym/attendance/check-in', 'POST', { memberId: member.json.id });
+  assert.equal(checkIn.status, 201);
+  assert.equal(checkIn.json.attendance.memberName, 'Test Member');
+  assert.equal((await request('/gym/attendance/check-in', 'POST', { memberId: member.json.id })).status, 409);
+
+  const membership = await request(`/gym/members/${member.json.id}/memberships`);
+  assert.equal(membership.status, 200);
+  const subscriptionId = membership.json[0].id;
+  const payment = await request(`/gym/memberships/${subscriptionId}/payments`, 'POST', { amount: 100 });
+  assert.equal(payment.status, 201);
+  assert.equal(payment.json.paidAmount, 100);
+  const billingDues = await request('/gym/memberships/billing');
+  assert.equal(billingDues.status, 200);
+  assert.equal(billingDues.json.currency, 'INR');
+  assert.equal(billingDues.json.items.length, 1);
+  assert.equal(billingDues.json.items[0].memberId, member.json.id);
+  assert.equal(billingDues.json.items[0].balance, 400);
+
+  const attendanceId = checkIn.json.attendance.id;
+  const checkout = await request('/gym/attendance/check-out', 'POST', { attendanceId });
+  assert.equal(checkout.status, 200);
+  assert.equal(checkout.json.attendance.status, 'checked_out');
+
+  const expense = await request('/expenses', 'POST', {
+    amount: 50,
+    category: 'maintenance',
+    description: 'Equipment service',
+    date,
+  });
+  assert.equal(expense.status, 201);
+  assert.equal((await request('/expenses', 'POST', { amount: 0, category: 'rent', date })).status, 400);
+  assert.equal((await request('/expenses')).json[0].id, expense.json.id);
+  const updatedExpense = await request(`/expenses/${expense.json.id}`, 'PUT', {
+    amount: 80,
+    category: 'maintenance',
+    description: 'Updated equipment service',
+    date,
+  });
+  assert.equal(updatedExpense.status, 200);
+  assert.equal(updatedExpense.json.amount, 80);
+  assert.equal((await request(`/expenses/${expense.json.id}`, 'PUT', {
+    amount: -1,
+    category: 'maintenance',
+    description: 'Invalid',
+    date,
+  })).status, 400);
+
+  const dashboard = await request(`/gym/dashboard?date=${date}`);
+  assert.equal(dashboard.status, 200);
+  assert.equal(dashboard.json.totalMembers, 1);
+  assert.equal(dashboard.json.activeMembers, 1);
+  assert.equal(dashboard.json.inactiveMembers, 0);
+  assert.equal(dashboard.json.todayAttendance, 1);
+  assert.equal(dashboard.json.monthlyCollections, 100);
+  assert.equal(dashboard.json.monthlyRevenue, 100);
+  assert.equal(dashboard.json.pendingPayments, 400);
+  assert.equal(dashboard.json.pendingPaymentCount, 1);
+  assert.equal(dashboard.json.monthlyExpenses, 80);
+  assert.equal(dashboard.json.netProfit, 20);
+  assert.equal(dashboard.json.upcomingMembershipExpiries.length, 1);
+  assert.equal(dashboard.json.upcomingMembershipExpiries[0].memberName, 'Test Member');
+  assert.equal(dashboard.json.recentTransactions.length, 1);
+  assert.equal(dashboard.json.recentTransactions[0].method, 'Not recorded');
+  assert.equal(dashboard.json.recentTransactions[0].status, 'recorded');
+  assert.equal(dashboard.json.revenueTrend[0].revenue, 100);
+  assert.equal(dashboard.json.attendanceTrend[0].uniqueMembers, 1);
+  assert.equal(dashboard.json.membershipTrend[0].newMembers, 1);
+  assert.equal(dashboard.json.expenseBreakdown[0].category, 'maintenance');
+  assert.ok(dashboard.json.activity.some(item => item.type === 'attendance'));
+  assert.ok(dashboard.json.activity.some(item => item.type === 'membership_payment_received'));
+  const beyondRange = new Date(`${date}T00:00:00.000Z`);
+  beyondRange.setUTCDate(beyondRange.getUTCDate() + 366);
+  assert.equal((await request(`/gym/dashboard?from=${date}&to=${beyondRange.toISOString().slice(0, 10)}`)).status, 400);
+  assert.equal((await request(`/gym/dashboard?from=${date}&to=${date}&expiryDays=14`)).status, 400);
+  assert.equal((await request(`/gym/dashboard?from=${date}&to=${date}&expiryDays=0`)).json.upcomingMembershipExpiries.length, 0);
+
+  await updateState(state => {
+    state.membershipPayments[0].status = 'failed';
+  });
+  const failedPaymentDashboard = await request(`/gym/dashboard?date=${date}`);
+  assert.equal(failedPaymentDashboard.json.revenue, 0);
+  assert.equal(failedPaymentDashboard.json.recentTransactions.length, 0);
+  await updateState(state => {
+    delete state.membershipPayments[0].status;
   });
 
-  const archived = await request(`/members/${expired.json.id}`, 'DELETE');
-  assert.equal(archived.status, 200);
-  assert.equal((await request(`/members/${expired.json.id}`)).status, 404);
-  assert.equal((await request('/members?page=1&pageSize=10')).json.total, 4);
-  assert.ok(Array.isArray((await request('/members')).json));
+  const { apiGetAttendanceCsv, apiGetGymDashboard } = await import('../../src/lib/api.js');
+  const nativeFetch = global.fetch;
+  const nativeLocalStorage = global.localStorage;
+  global.localStorage = {
+    getItem: key => key === 'auth_token' ? authToken : null,
+    removeItem: () => {},
+  };
+  try {
+    global.fetch = (url, options) => nativeFetch(new URL(url, baseUrl), options);
+    const frontendDashboard = await apiGetGymDashboard({ from: date, to: date, expiryDays: 30 });
+    assert.equal(frontendDashboard.totalMembers, 1);
+    const attendanceCsv = await apiGetAttendanceCsv({ from: date, to: date });
+    assert.match(attendanceCsv.filename, new RegExp(`attendance-${date}-${date}\\.csv`));
+    assert.match(await attendanceCsv.blob.text(), /Test Member/);
+
+    global.fetch = async () => new Response('upstream unavailable', { status: 502 });
+    await assert.rejects(apiGetGymDashboard(date), /temporarily unavailable/);
+
+    global.fetch = async () => new Response('rate limited', { status: 429 });
+    await assert.rejects(apiGetGymDashboard(date), /temporarily unavailable/);
+
+    global.fetch = async () => new Response('not found', { status: 404 });
+    await assert.rejects(apiGetGymDashboard(date), /dashboard API is unavailable/);
+
+    global.fetch = async () => new Response(JSON.stringify({ activeMembers: 1 }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+    await assert.rejects(apiGetGymDashboard(date), /incomplete or invalid/);
+  } finally {
+    global.fetch = nativeFetch;
+    if (nativeLocalStorage === undefined) delete global.localStorage;
+    else global.localStorage = nativeLocalStorage;
+  }
+
+  await request(`/gym/staff/${staff.json.id}`, 'PATCH', { status: 'active' });
+  const unassignedMember = await request('/gym/members', 'POST', {
+    name: 'Unassigned Member',
+    phone: '1234567891',
+    membershipPlanId: plan.json.id,
+    startDate: date,
+    joiningDate: date,
+  });
+  assert.equal(unassignedMember.status, 201);
+  const trainerLogin = await request('/auth/login', 'POST', { username: 'test.coach', pin: '5678' });
+  assert.equal(trainerLogin.status, 200);
+  assert.equal(trainerLogin.json.role, 'Trainer');
+  assert.equal(trainerLogin.json.username, 'test.coach');
+  assert.equal(trainerLogin.json.displayName, 'Test Staff');
+  assert.equal(trainerLogin.json.staffId, staff.json.id);
+  assert.equal(trainerLogin.json.trainerId, trainer.json.id);
+  authToken = trainerLogin.json.token;
+  assert.equal((await request('/gym/plans')).status, 200);
+  assert.equal((await request('/gym/plans', 'POST', { name: 'Trainer-created plan' })).status, 403);
+  const trainerClasses = await request('/gym/classes');
+  assert.equal(trainerClasses.status, 200);
+  assert.deepEqual(trainerClasses.json.map(item => item.id), [trainerClass.json.id]);
+  assert.equal(trainerClasses.json[0].trainerName, 'Coach');
+  assert.equal((await request('/gym/classes', 'POST', { name: 'Unauthorized class' })).status, 403);
+  const trainerStaffAttendance = await request(`/gym/staff/attendance?date=${date}&staffId=someone-else`);
+  assert.equal(trainerStaffAttendance.status, 200);
+  assert.ok(trainerStaffAttendance.json.every(record => record.staffId === staff.json.id));
+  const trainerShift = await request('/gym/staff/attendance/check-in', 'POST', { staffId: staff.json.id });
+  assert.equal(trainerShift.status, 201);
+  assert.equal((await request('/gym/staff/attendance/check-in', 'POST', { staffId: 'someone-else' })).status, 403);
+  assert.equal((await request('/gym/staff/attendance/check-out', 'POST', { attendanceId: 'someone-elses-shift' })).status, 404);
+  assert.equal((await request('/gym/staff/attendance/check-out', 'POST', { attendanceId: trainerShift.json.id })).status, 200);
+  const assignedMembers = await request('/gym/members');
+  assert.equal(assignedMembers.status, 200);
+  assert.deepEqual(assignedMembers.json.map(item => item.id), [member.json.id]);
+  assert.equal((await request(`/gym/members/${unassignedMember.json.id}`)).status, 404);
+  const trainerMember = await request(`/gym/members/${member.json.id}`);
+  assert.equal('payments' in trainerMember.json, false);
+  assert.equal('memberships' in trainerMember.json, false);
+  assert.equal((await request(`/gym/members/${member.json.id}/payments`)).status, 403);
+  assert.equal((await request(`/gym/members/${member.json.id}`, 'PATCH', { name: 'Changed by Trainer' })).status, 403);
+  assert.equal((await request('/gym/staff/roles')).status, 403);
+  const sharedDietPlans = await request('/gym/diet-plans');
+  assert.equal(sharedDietPlans.status, 200);
+  assert.equal(sharedDietPlans.json.find(item => item.id === sharedDietPlan.json.id).canEdit, false);
+  assert.equal((await request(`/gym/diet-plans/${sharedDietPlan.json.id}`, 'PATCH', { name: 'Changed shared plan' })).status, 403);
+  assert.equal((await request(`/gym/diet-plans/${sharedDietPlan.json.id}`, 'DELETE')).status, 403);
+  const trainerDietPlan = await request('/gym/diet-plans', 'POST', {
+    name: 'Coach personal meal plan',
+    goal: 'Strength training',
+    meals: 'Breakfast: eggs and oats',
+  });
+  assert.equal(trainerDietPlan.status, 201);
+  const listedTrainerPlan = (await request('/gym/diet-plans')).json
+    .find(item => item.id === trainerDietPlan.json.id);
+  assert.equal(listedTrainerPlan.canEdit, true);
+  const trainerPlanStart = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  const trainerPlanAssignment = await request(`/gym/members/${member.json.id}/diet-plans`, 'POST', {
+    dietPlanId: trainerDietPlan.json.id,
+    startDate: trainerPlanStart,
+  });
+  assert.equal(trainerPlanAssignment.status, 201);
+  assert.equal((await request(`/gym/diet-plans/${trainerDietPlan.json.id}`, 'PATCH', {
+    goal: 'Updated strength training',
+  })).status, 200);
+  assert.equal((await request(`/gym/diet-plans/${trainerDietPlan.json.id}`, 'DELETE')).status, 200);
+  const archivedTrainerAssignment = (await request(`/gym/members/${member.json.id}/diet-plans`)).json
+    .find(item => item.id === trainerPlanAssignment.json.id);
+  assert.equal(archivedTrainerAssignment.plan.name, 'Coach personal meal plan');
+
+  const smsFetch = global.fetch;
+  const smsRequests = [];
+  global.fetch = (url, options) => {
+    if (String(url).includes('fast2sms.com/dev/bulkV2')) {
+      smsRequests.push({ authorization: options.headers.authorization, body: JSON.parse(options.body) });
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({ return: true, request_id: 'test-sms-1' }),
+      });
+    }
+    return smsFetch(url, options);
+  };
+  try {
+    const sentSms = await request('/sms/send', 'POST', {
+      phone: member.json.phone,
+      message: 'Training update 🙏',
+    });
+    assert.equal(sentSms.status, 200);
+    assert.equal(smsRequests[0].authorization, 'replacement-key-123');
+    assert.equal(smsRequests[0].body.numbers, member.json.phone);
+    assert.equal(smsRequests[0].body.language, 'unicode');
+    const sentEnglishSms = await request('/sms/send', 'POST', {
+      phone: member.json.phone,
+      message: 'Session moved to 7 PM',
+    });
+    assert.equal(sentEnglishSms.status, 200);
+    assert.equal(smsRequests[1].body.language, 'english');
+    assert.equal((await request('/sms/send', 'POST', {
+      phone: '9876543215',
+      message: 'Unassigned message',
+    })).status, 403);
+  } finally {
+    global.fetch = smsFetch;
+  }
+  const trainerAttendance = await request(`/gym/attendance?date=${date}`);
+  assert.equal(trainerAttendance.status, 200);
+  assert.ok(trainerAttendance.json.every(item => item.memberId === member.json.id));
+  assert.equal((await request('/gym/attendance/check-in', 'POST', { memberId: unassignedMember.json.id })).status, 404);
+
+  authToken = login.json.token;
+  const frontDesk = await request('/gym/staff', 'POST', {
+    name: 'Front Desk User',
+    role: 'Front Desk',
+    loginUsername: 'test.front',
+    loginPin: '2468',
+    phone: '9876543213',
+    email: 'frontdesk@example.com',
+    joiningDate: date,
+    status: 'active',
+  });
+  assert.equal(frontDesk.status, 201);
+  const frontDeskLogin = await request('/auth/login', 'POST', { username: 'test.front', pin: '2468' });
+  assert.equal(frontDeskLogin.status, 200);
+  authToken = frontDeskLogin.json.token;
+  assert.equal((await request(`/gym/staff/${staff.json.id}/credentials-email`, 'POST', {
+    pin: '5678',
+    signInUrl: 'http://localhost:5173',
+  })).status, 403);
+  assert.equal((await request(`/gym/staff/${staff.json.id}`, 'DELETE')).status, 403);
+  assert.equal((await request('/gym/staff/demo-seed', 'POST', {})).status, 403);
+  assert.equal((await request('/gym/plans')).status, 200);
+  assert.equal((await request('/gym/membership-plans', 'POST', { name: 'Front desk plan' })).status, 403);
+  const trainerLookups = await request('/gym/trainers');
+  assert.equal(trainerLookups.status, 200);
+  const coachLookup = trainerLookups.json.find(item => item.name === 'Coach');
+  assert.ok(coachLookup);
+  assert.equal('phone' in coachLookup, false);
+  assert.equal((await request('/expenses')).status, 403);
+
+  const state = JSON.parse(await fs.readFile(dataFile, 'utf8'));
+  assert.equal(state.members.length, 2);
+  assert.equal(state.attendance.length, 1);
+  assert.equal(state.membershipPayments.length, 1);
+  assert.equal(state.expenses.length, 1);
+  assert.equal(state.trainers.length, 3);
+  assert.equal(state.staff.length, 3);
+  assert.equal(state.staffAttendance.length, 2);
+  assert.equal(state.staffLeaveRequests.length, 1);
+  assert.equal(state.staffPayroll.length, 1);
+  assert.equal(state.staffShifts.length, 0);
 });

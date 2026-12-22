@@ -12,9 +12,9 @@ export default function PrintableBill({ customer }) {
         {/* Header / Logo Section */}
         <div className="flex items-center justify-between border-b-2 border-gray-200 pb-6 mb-6">
           <div className="flex items-center gap-4">
-            <img src="/logo.jpg" alt="Shree Shyam Rasoi" className="w-24 h-24 object-contain rounded-full border-4 border-primary-500" onError={(e) => e.target.style.display = 'none'} />
+            <img src="/logo.jpg" alt="FitGM" className="w-24 h-24 object-contain rounded-full border-4 border-primary-500" onError={(e) => e.target.style.display = 'none'} />
             <div>
-              <h1 className="text-3xl font-extrabold text-primary-700 tracking-tight">SHREE SHYAM RASOI</h1>
+              <h1 className="text-3xl font-extrabold text-primary-700 tracking-tight">FitGM</h1>
               <p className="text-gray-600 font-medium italic mt-1">"Ghar jaisa swad" — Shuddh, Swachh, Sattvic Khana</p>
               <p className="text-sm text-gray-500 font-semibold">Tiffin Seva - Ghar ya office tak uplabdh</p>
             </div>

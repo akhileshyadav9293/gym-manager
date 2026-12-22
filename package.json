@@ -4,7 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "node scripts/dev.js",
+    "dev:frontend": "node scripts/dev.js",
+    "dev:frontend-only": "vite",
     "build": "vite build",
     "lint": "oxlint",
     "test:members": "node --test server/tests/gym-members.test.js",

@@ -14,6 +14,7 @@ function Info({ label, value }) {
 export default function MembershipPlanDetails() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const canManagePlans = ['Owner/Admin', 'Manager'].includes(localStorage.getItem('app_role'));
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -58,7 +59,7 @@ export default function MembershipPlanDetails() {
             {plan.imageUrl ? <img src={plan.imageUrl} alt="" className="h-16 w-16 rounded-2xl object-cover" /> : <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-primary-50 text-xl font-bold text-primary-700 dark:bg-primary-950/40 dark:text-primary-300">{plan.name.slice(0, 1).toUpperCase()}</div>}
             <div><div className="flex flex-wrap items-center gap-2"><h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">{plan.name}</h1><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${plan.active ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300' : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300'}`}>{plan.active ? 'Active' : 'Inactive'}</span></div><p className="mt-1 font-mono text-xs text-primary-700 dark:text-primary-300">{plan.code}</p><p className="mt-2 max-w-2xl text-sm text-gray-500 dark:text-gray-400">{plan.description || 'No description provided.'}</p></div>
           </div>
-          <div className="flex gap-2"><Link to={`/plans/${id}/edit`} className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm font-semibold text-gray-700 dark:border-gray-600 dark:text-gray-200"><Pencil className="h-4 w-4" />Edit</Link><button type="button" disabled={duplicating} onClick={duplicate} className="inline-flex items-center gap-2 rounded-xl bg-primary-600 px-3.5 py-2.5 text-sm font-semibold text-white disabled:opacity-50"><Copy className="h-4 w-4" />{duplicating ? 'Duplicating…' : 'Duplicate'}</button></div>
+          {canManagePlans && <div className="flex gap-2"><Link to={`/plans/${id}/edit`} className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm font-semibold text-gray-700 dark:border-gray-600 dark:text-gray-200"><Pencil className="h-4 w-4" />Edit</Link><button type="button" disabled={duplicating} onClick={duplicate} className="inline-flex items-center gap-2 rounded-xl bg-primary-600 px-3.5 py-2.5 text-sm font-semibold text-white disabled:opacity-50"><Copy className="h-4 w-4" />{duplicating ? 'Duplicating…' : 'Duplicate'}</button></div>}
         </div>
         <dl className="mt-6 grid gap-5 border-t border-gray-100 pt-5 dark:border-gray-700 sm:grid-cols-2 lg:grid-cols-4">
           <Info label="Duration" value={durationLabel(plan)} />

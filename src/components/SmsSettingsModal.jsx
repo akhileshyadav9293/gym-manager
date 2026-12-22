@@ -7,7 +7,7 @@ export default function SmsSettingsModal({ isOpen, onClose }) {
   const [showKey, setShowKey] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [status, setStatus] = useState({ hasKey: false, maskedKey: '', walletBalance: null });
+  const [status, setStatus] = useState({ hasKey: false, maskedKey: '', walletBalance: null, credentialValid: null });
   const [testPhone, setTestPhone] = useState('');
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState(null);
@@ -61,7 +61,7 @@ export default function SmsSettingsModal({ isOpen, onClose }) {
     try {
       const res = await apiSendDirectSms(
         testPhone,
-        'Shree Shyam Rasoi: Test SMS successful! Aapka Fast2SMS direct messaging setup activate ho gaya hai. Dhanyawaad! 🙏'
+        'FitGM: Test SMS successful! Aapka Fast2SMS direct messaging setup activate ho gaya hai. Dhanyawaad! 🙏'
       );
       setTestResult({ success: res.message || 'Test SMS sent successfully!' });
       await loadConfig(); // refresh balance
@@ -102,8 +102,9 @@ export default function SmsSettingsModal({ isOpen, onClose }) {
               <p className="text-xs text-gray-500 dark:text-gray-400 font-medium">Gateway Status</p>
               <div className="flex items-center gap-2 mt-1">
                 {status.hasKey ? (
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-2.5 py-1 rounded-full border border-emerald-200 dark:border-emerald-800">
-                    <CheckCircle2 className="w-3.5 h-3.5" /> Activated ({status.maskedKey})
+                  <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold ${status.credentialValid === false ? 'border-red-200 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950/60 dark:text-red-300' : status.credentialValid === true ? 'border-emerald-200 bg-emerald-50 text-emerald-600 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-400' : 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300'}`}>
+                    {status.credentialValid === false ? <AlertCircle className="h-3.5 w-3.5" /> : status.credentialValid === true ? <CheckCircle2 className="h-3.5 w-3.5" /> : <AlertCircle className="h-3.5 w-3.5" />}
+                    {status.credentialValid === false ? 'Authentication failed' : status.credentialValid === true ? 'Connected' : 'Configured · unverified'} ({status.maskedKey})
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/60 px-2.5 py-1 rounded-full border border-amber-200 dark:border-amber-800">
@@ -111,6 +112,7 @@ export default function SmsSettingsModal({ isOpen, onClose }) {
                   </span>
                 )}
               </div>
+              {status.keySource && <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">Key source: {status.keySource === 'settings' ? 'Saved SMS settings' : 'Server environment'}</p>}
             </div>
 
             {status.walletBalance !== null && (
@@ -122,6 +124,7 @@ export default function SmsSettingsModal({ isOpen, onClose }) {
               </div>
             )}
           </div>
+          {status.validationMessage && <p role="alert" className={`rounded-xl border p-3 text-xs ${status.credentialValid === false ? 'border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300' : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200'}`}>{status.validationMessage}</p>}
 
           {/* Form to enter API Key */}
           <form onSubmit={handleSave} className="space-y-4">
@@ -160,7 +163,7 @@ export default function SmsSettingsModal({ isOpen, onClose }) {
 
           {saveSuccess && (
             <div className="p-3 bg-green-50 dark:bg-green-950/50 border border-green-200 dark:border-green-800 text-green-700 dark:text-green-300 text-xs font-semibold rounded-xl text-center">
-              ✓ Fast2SMS API Key saved and verified!
+              ✓ Fast2SMS API key saved. Check the gateway status above before sending bills.
             </div>
           )}
 

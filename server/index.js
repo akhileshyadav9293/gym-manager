@@ -4,7 +4,9 @@ require('dotenv').config({ path: path.join(__dirname, '.env') });
 const express = require('express');
 const cors    = require('cors');
 
-const { initDB } = require('./db/database');
+const { initializeLocalData, dataFile } = require('./lib/jsonStore');
+const { authenticateRequest } = require('./lib/authSessions');
+const { authorizeApiRequest } = require('./lib/roleAccess');
 
 const app  = express();
 const PORT = process.env.PORT || 3001;
@@ -12,23 +14,46 @@ const fs = require('fs');
 const distPath = path.join(__dirname, '..', 'dist');
 const hasDist  = fs.existsSync(distPath);
 const isProd   = process.env.NODE_ENV === 'production' || hasDist;
+const apiStartedAt = Date.now();
+const apiSourceFiles = [
+  __filename,
+  require.resolve('./routes/auth'),
+  require.resolve('./routes/gymJson'),
+  require.resolve('./routes/gymStaffJson'),
+  require.resolve('./routes/gymDietPlansJson'),
+  require.resolve('./routes/sms'),
+  require.resolve('./lib/authSessions'),
+  require.resolve('./lib/roleAccess'),
+];
+
+function apiSourceIsStale() {
+  return apiSourceFiles.some(file => fs.statSync(file).mtimeMs > apiStartedAt);
+}
 
 // ─── Middleware ───────────────────────────────────────────────────────────────
 app.use(cors());
 app.use(express.json());
 
 // ─── API Routes ───────────────────────────────────────────────────────────────
-app.use('/api/customers',  require('./routes/customers'));
-app.use('/api/deliveries', require('./routes/deliveries'));
+app.get('/api/health', (req, res) => {
+  res.json({
+    status: 'ok',
+    env: process.env.NODE_ENV || 'production',
+    timestamp: new Date().toISOString(),
+    apiCodeVersion: 1,
+    sourceStale: apiSourceIsStale(),
+  });
+});
+
+app.use('/api/auth', require('./routes/auth'));
+app.use('/api', authenticateRequest, authorizeApiRequest);
 app.use('/api/expenses',   require('./routes/expenses'));
 app.use('/api/payments',   require('./routes/payments'));
-app.use('/api/auth',       require('./routes/auth'));
 app.use('/api/sms',        require('./routes/sms'));
-app.use('/api/gym',        require('./routes/gym'));
+app.use('/api/gym',        require('./routes/gymJson'));
 
-// ─── Health check ─────────────────────────────────────────────────────────────
-app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', env: process.env.NODE_ENV || 'production', timestamp: new Date().toISOString() });
+app.use('/api', (req, res) => {
+  res.status(404).json({ error: `API route not found: ${req.method} ${req.path}` });
 });
 
 // ─── Serve React build (production) ──────────────────────────────────────────
@@ -50,16 +75,17 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: err.message || 'Internal server error' });
 });
 
-// ─── Init DB then Start ───────────────────────────────────────────────────────
-initDB()
+// ─── Init local JSON storage then Start ──────────────────────────────────────
+initializeLocalData()
   .then(() => {
     app.listen(PORT, () => {
       console.log(`✅ Gym Management running on http://localhost:${PORT}`);
+      console.log(`   Local JSON data: ${dataFile}`);
       if (isProd) console.log(`   Open this URL in your browser to use the app.`);
       else console.log(`   Dev mode — frontend served by Vite on port 5173`);
     });
   })
   .catch((err) => {
-    console.error('❌ Failed to initialize database:', err.message);
+    console.error('❌ Failed to initialize local JSON storage:', err.message);
     process.exit(1);
   });

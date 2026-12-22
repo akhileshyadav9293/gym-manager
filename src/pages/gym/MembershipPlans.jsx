@@ -18,6 +18,7 @@ function StatCard({ label, value, tone }) {
 }
 
 export default function MembershipPlans() {
+  const canManagePlans = ['Owner/Admin', 'Manager'].includes(localStorage.getItem('app_role'));
   const [data, setData] = useState({ items: [], total: 0, page: 1, totalPages: 0 });
   const [stats, setStats] = useState(null);
   const [filters, setFilters] = useState({ search: '', status: 'all', durationType: 'all', sortBy: 'createdAt', sortOrder: 'desc' });
@@ -75,7 +76,7 @@ export default function MembershipPlans() {
     <section>
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div><h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Membership Plans</h1><p className="mt-1 text-sm text-gray-500 dark:text-gray-400">Create and manage gym membership packages.</p></div>
-        <Link to="/plans/new" className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-primary-700"><Plus className="h-4 w-4" />Add New Plan</Link>
+        {canManagePlans && <Link to="/plans/new" className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-primary-700"><Plus className="h-4 w-4" />Add New Plan</Link>}
       </div>
 
       <div className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -100,7 +101,7 @@ export default function MembershipPlans() {
             <thead className="bg-gray-50 text-xs uppercase text-gray-500 dark:bg-gray-800/80 dark:text-gray-400"><tr>{['Plan Name', 'Plan Code', 'Duration', 'Price', 'Discount', 'Members', 'Status', 'Created', 'Actions'].map(label => <th key={label} className="px-4 py-3 font-semibold">{label}</th>)}</tr></thead>
             <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
               {loading ? <tr><td colSpan="9" className="px-4 py-12 text-center text-gray-500">Loading membership plans…</td></tr>
-                : data.items.length === 0 ? <tr><td colSpan="9" className="px-4 py-16 text-center"><p className="font-semibold text-gray-800 dark:text-gray-100">{filters.search || filters.status !== 'all' || filters.durationType !== 'all' ? 'No matching plans' : 'No membership plans yet'}</p><p className="mt-1 text-sm text-gray-500">Create configurable packages for your members.</p>{!data.total && <Link to="/plans/new" className="mt-4 inline-flex items-center gap-2 rounded-xl bg-primary-600 px-4 py-2 text-sm font-semibold text-white"><Plus className="h-4 w-4" />Add New Plan</Link>}</td></tr>
+                : data.items.length === 0 ? <tr><td colSpan="9" className="px-4 py-16 text-center"><p className="font-semibold text-gray-800 dark:text-gray-100">{filters.search || filters.status !== 'all' || filters.durationType !== 'all' ? 'No matching plans' : 'No membership plans yet'}</p><p className="mt-1 text-sm text-gray-500">Create configurable packages for your members.</p>{canManagePlans && !data.total && <Link to="/plans/new" className="mt-4 inline-flex items-center gap-2 rounded-xl bg-primary-600 px-4 py-2 text-sm font-semibold text-white"><Plus className="h-4 w-4" />Add New Plan</Link>}</td></tr>
                   : data.items.map(plan => <tr key={plan.id} className="text-gray-700 dark:text-gray-200">
                     <td className="px-4 py-4"><Link to={`/plans/${plan.id}`} className="font-semibold text-gray-900 hover:text-primary-600 dark:text-gray-100">{plan.name}</Link><p className="mt-0.5 max-w-48 truncate text-xs text-gray-500">{plan.category || 'General'}</p></td>
                     <td className="px-4 py-4 font-mono text-xs">{plan.code || '—'}</td>
@@ -112,7 +113,7 @@ export default function MembershipPlans() {
                     <td className="px-4 py-4 text-xs text-gray-500">{plan.createdAt ? new Date(plan.createdAt).toLocaleDateString() : '—'}</td>
                     <td className="px-4 py-4"><div className="flex items-center gap-1">
                       <Link title="View plan" to={`/plans/${plan.id}`} className="rounded-lg p-2 text-gray-500 hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-gray-700"><Eye className="h-4 w-4" /></Link>
-                      <Link title="Edit plan" to={`/plans/${plan.id}/edit`} className="rounded-lg p-2 text-gray-500 hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-gray-700"><Pencil className="h-4 w-4" /></Link>
+                      {canManagePlans && <Link title="Edit plan" to={`/plans/${plan.id}/edit`} className="rounded-lg p-2 text-gray-500 hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-gray-700"><Pencil className="h-4 w-4" /></Link>}
                       <button title="Duplicate plan" disabled={actionId === plan.id} onClick={() => performAction(plan, 'duplicate')} className="rounded-lg p-2 text-gray-500 hover:bg-gray-100 hover:text-primary-600 disabled:opacity-50 dark:hover:bg-gray-700"><Copy className="h-4 w-4" /></button>
                       <button title={plan.active ? 'Deactivate plan' : 'Activate plan'} disabled={actionId === plan.id} onClick={() => performAction(plan, 'toggle')} className="rounded-lg p-2 text-gray-500 hover:bg-gray-100 hover:text-primary-600 disabled:opacity-50 dark:hover:bg-gray-700">{plan.active ? <ToggleRight className="h-4 w-4" /> : <ToggleLeft className="h-4 w-4" />}</button>
                       <button title="Archive plan" disabled={actionId === plan.id} onClick={() => performAction(plan, 'archive')} className="rounded-lg p-2 text-gray-500 hover:bg-red-50 hover:text-red-600 disabled:opacity-50 dark:hover:bg-red-950/30"><Archive className="h-4 w-4" /></button>

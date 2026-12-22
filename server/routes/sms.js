@@ -1,29 +1,38 @@
 const express = require('express');
 const router  = express.Router();
-const { db }  = require('../db/database');
+const { readState, updateState } = require('../lib/jsonStore');
+
+function normalizePhone(phone) {
+  return String(phone || '').replace(/\D/g, '').slice(-10);
+}
 
 async function getApiKey() {
-  if (process.env.FAST2SMS_API_KEY) return process.env.FAST2SMS_API_KEY;
-  const result = await db.execute({
-    sql: 'SELECT value FROM settings WHERE key = ?',
-    args: ['fast2sms_api_key'],
-  });
-  return result.rows[0]?.value || '';
+  const state = await readState();
+  const savedKey = String(state.settings.fast2sms_api_key || '').trim();
+  if (savedKey) return { apiKey: savedKey, source: 'settings' };
+  const environmentKey = String(process.env.FAST2SMS_API_KEY || '').trim();
+  return environmentKey
+    ? { apiKey: environmentKey, source: 'environment' }
+    : { apiKey: '', source: null };
 }
 
 // GET /api/sms/config — check if Fast2SMS key is present & fetch wallet balance
 router.get('/config', async (req, res) => {
-  let apiKey;
+  let config;
   try {
-    apiKey = await getApiKey();
+    config = await getApiKey();
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }
+  const { apiKey, source } = config;
   if (!apiKey) {
     return res.json({
       hasKey: false,
       maskedKey: '',
       walletBalance: null,
+      keySource: null,
+      credentialValid: null,
+      validationMessage: '',
     });
   }
 
@@ -32,22 +41,41 @@ router.get('/config', async (req, res) => {
     : '***';
 
   let walletBalance = null;
+  let credentialValid = null;
+  let validationMessage = '';
   try {
     const response = await fetch('https://www.fast2sms.com/dev/wallet', {
       headers: { authorization: apiKey },
     });
-    if (response.ok) {
-      const data = await response.json();
-      walletBalance = data.wallet !== undefined ? data.wallet : null;
+    const data = await response.json().catch(() => null);
+    const providerMessage = Array.isArray(data?.message)
+      ? data.message.join(', ')
+      : String(data?.message || '');
+    const rejectedKey = response.status === 401
+      || response.status === 403
+      || /invalid authentication|invalid api key|unauthori[sz]ed/i.test(providerMessage);
+
+    if (rejectedKey) {
+      credentialValid = false;
+      validationMessage = 'Fast2SMS rejected this API key. Replace it in SMS Settings before sending bills.';
+    } else if (response.ok && data && data.return !== false) {
+      credentialValid = true;
+      walletBalance = data?.wallet !== undefined ? data.wallet : null;
+    } else {
+      validationMessage = 'Could not verify the Fast2SMS API key. Check your connection and gateway settings.';
     }
   } catch (err) {
     console.error('Fast2SMS balance check error:', err.message);
+    validationMessage = 'Could not verify the Fast2SMS API key. Check your connection and gateway settings.';
   }
 
   res.json({
     hasKey: true,
     maskedKey,
     walletBalance,
+    keySource: source,
+    credentialValid,
+    validationMessage,
   });
 });
 
@@ -59,11 +87,7 @@ router.post('/config', async (req, res) => {
   }
 
   try {
-    await db.execute({
-      sql: `INSERT INTO settings (key, value) VALUES (?, ?)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-      args: ['fast2sms_api_key', apiKey.trim()],
-    });
+    await updateState(state => { state.settings.fast2sms_api_key = apiKey.trim(); });
     res.json({ success: true, message: 'Fast2SMS API key saved successfully' });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -73,30 +97,46 @@ router.post('/config', async (req, res) => {
 // POST /api/sms/send — send direct SMS to Indian mobile number
 router.post('/send', async (req, res) => {
   const { phone, message } = req.body;
-  if (!phone) {
+  if (!String(phone || '').trim()) {
     return res.status(400).json({ error: 'Customer phone number is required' });
   }
-  if (!message || !message.trim()) {
+  const smsMessage = typeof message === 'string' ? message.trim() : '';
+  if (!smsMessage) {
     return res.status(400).json({ error: 'Message content is required' });
   }
 
-  let apiKey;
+  const cleanPhone = normalizePhone(phone);
+  if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
+    return res.status(400).json({ error: 'Enter a valid 10-digit Indian mobile number' });
+  }
+
+  if (req.auth.role === 'Trainer') {
+    try {
+      const state = await readState();
+      const assignedMember = state.members.some(member =>
+        !member.deletedAt
+        && member.trainerId === req.auth.trainerId
+        && normalizePhone(member.phone) === cleanPhone);
+      if (!assignedMember) {
+        return res.status(403).json({ error: 'Trainers can message only their assigned members.' });
+      }
+    } catch (err) {
+      return res.status(500).json({ error: err.message });
+    }
+  }
+
+  let config;
   try {
-    apiKey = await getApiKey();
+    config = await getApiKey();
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }
+  const { apiKey } = config;
   if (!apiKey) {
     return res.status(400).json({
       error: 'Fast2SMS API Key is not configured. Please add your key in SMS Settings.',
       needsConfig: true,
     });
-  }
-
-  // Format 10-digit Indian phone number
-  const cleanPhone = phone.replace(/\D/g, '').slice(-10);
-  if (cleanPhone.length !== 10) {
-    return res.status(400).json({ error: `Invalid phone number: ${phone}. Must be a 10-digit mobile number.` });
   }
 
   try {
@@ -108,23 +148,31 @@ router.post('/send', async (req, res) => {
       },
       body: JSON.stringify({
         route: 'q',
-        message: message.trim(),
-        language: 'english',
+        message: smsMessage,
+        language: [...smsMessage].some(character => character.codePointAt(0) > 127) ? 'unicode' : 'english',
         flash: 0,
         numbers: cleanPhone,
       }),
     });
 
-    const data = await response.json();
+    const data = await response.json().catch(() => null);
 
-    if (data.return === true || (response.ok && data.status_code === 200)) {
+    if (response.ok && (data?.return === true || data?.status_code === 200)) {
       return res.json({
         success: true,
         message: `SMS sent successfully to +91 ${cleanPhone}!`,
-        requestId: data.request_id,
+        requestId: data?.request_id,
       });
     } else {
-      const errMsg = Array.isArray(data.message) ? data.message.join(', ') : (data.message || 'Failed to send SMS');
+      const errMsg = Array.isArray(data?.message)
+        ? data.message.join(', ')
+        : (data?.message || (response.ok ? 'Fast2SMS returned an invalid response.' : `Provider returned HTTP ${response.status}`));
+      if (/invalid authentication|invalid api key|unauthori[sz]ed/i.test(String(errMsg))) {
+        return res.status(401).json({
+          error: 'Fast2SMS rejected the API key. Replace it in SMS Settings, then retry.',
+          code: 'FAST2SMS_INVALID_KEY',
+        });
+      }
       return res.status(400).json({ error: `Fast2SMS Error: ${errMsg}` });
     }
   } catch (err) {

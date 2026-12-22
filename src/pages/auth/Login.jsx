@@ -1,6 +1,6 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
-import { Lock, Unlock, Eye, EyeOff, ShieldCheck, RefreshCw, KeyRound, User } from 'lucide-react';
-import { apiGetAuthStatus, apiSetupAuth, apiLoginAuth, apiResetAuth } from '../../lib/api';
+import { useState, useEffect, useCallback } from 'react';
+import { Lock, Unlock, Eye, EyeOff, RefreshCw, User } from 'lucide-react';
+import { apiGetAuthStatus, apiSetupAuth, apiLoginAuth } from '../../lib/api';
 
 export default function Login({ onLogin }) {
   const [pin, setPin] = useState('');
@@ -12,47 +12,34 @@ export default function Login({ onLogin }) {
   const [showPin, setShowPin] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [statusUnavailable, setStatusUnavailable] = useState(false);
+  const [statusRetry, setStatusRetry] = useState(0);
 
-  // Check auth setup status on mount (from backend, fallback to localStorage)
+  // Load account setup state and the Owner/Admin sign-in name.
   useEffect(() => {
+    let active = true;
     async function checkStatus() {
       try {
         const res = await apiGetAuthStatus();
-        if (res.isSetup) {
-          setIsSetup(false);
-          setUsername(res.username || localStorage.getItem('app_username') || 'Admin');
-          localStorage.setItem('app_username', res.username || 'Admin');
-        } else {
-          // Check local fallback
-          const localPin = localStorage.getItem('app_pin');
-          const localName = localStorage.getItem('app_username');
-          if (localPin && localName) {
-            setIsSetup(false);
-            setUsername(localName);
-            // Sync to backend silently
-            apiSetupAuth(localName, localPin).catch(() => {});
-          } else {
-            setIsSetup(true);
-            setStep(0);
-          }
-        }
-      } catch {
-        // Offline or backend unreachable, check localStorage
-        const localPin = localStorage.getItem('app_pin');
-        const localName = localStorage.getItem('app_username');
-        if (localPin && localName) {
-          setIsSetup(false);
-          setUsername(localName);
-        } else {
-          setIsSetup(true);
-          setStep(0);
-        }
+        if (!active) return;
+        setStatusUnavailable(false);
+        setError('');
+        setIsSetup(!res.isSetup);
+        setUsername(localStorage.getItem('app_username') || res.username || 'Admin');
+        if (!res.isSetup) setStep(0);
+      } catch (statusError) {
+        if (!active) return;
+        setStatusUnavailable(true);
+        setIsSetup(false);
+        setUsername(localStorage.getItem('app_username') || 'Admin');
+        setError(statusError.message || 'The sign-in service is unavailable. Start the local API and retry.');
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     }
     checkStatus();
-  }, []);
+    return () => { active = false; };
+  }, [statusRetry]);
 
   const handleKeyPress = useCallback((num) => {
     setError('');
@@ -66,6 +53,45 @@ export default function Login({ onLogin }) {
     setError('');
     setPin(prev => prev.slice(0, -1));
   }, []);
+
+  const handlePinSubmit = useCallback(async currentPin => {
+    if (isSetup) {
+      if (step === 1) {
+        setSetupPin(currentPin);
+        setPin('');
+        setStep(2);
+      } else if (step === 2) {
+        if (currentPin === setupPin) {
+          setSubmitting(true);
+          try {
+            const user = await apiSetupAuth(username.trim(), currentPin);
+            onLogin(user);
+          } catch (setupError) {
+            setError(setupError.message || 'Could not set up the Owner/Admin account.');
+            setPin('');
+          } finally {
+            setSubmitting(false);
+          }
+        } else {
+          setError('PINs do not match. Please try again.');
+          setPin('');
+          setSetupPin('');
+          setStep(1);
+        }
+      }
+    } else {
+      setSubmitting(true);
+      try {
+        const user = await apiLoginAuth(username.trim(), currentPin);
+        onLogin(user);
+      } catch (loginError) {
+        setError(loginError.message || 'Incorrect username or PIN.');
+        setPin('');
+      } finally {
+        setSubmitting(false);
+      }
+    }
+  }, [isSetup, onLogin, setupPin, step, username]);
 
   // Keyboard support: listen to 0-9, Backspace, Enter
   useEffect(() => {
@@ -90,83 +116,12 @@ export default function Login({ onLogin }) {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isSetup, step, username, handleKeyPress, handleDelete]);
 
-  // Execute pin verification when 4 digits are entered
+  // Submit PIN verification when all four digits are entered.
   useEffect(() => {
     if (pin.length === 4) {
       handlePinSubmit(pin);
     }
-  }, [pin]);
-
-  const handlePinSubmit = async (currentPin) => {
-    if (isSetup) {
-      if (step === 1) {
-        setSetupPin(currentPin);
-        setPin('');
-        setStep(2);
-      } else if (step === 2) {
-        if (currentPin === setupPin) {
-          setSubmitting(true);
-          try {
-            await apiSetupAuth(username.trim(), currentPin);
-          } catch {
-            // fallback to local if backend error
-          }
-          localStorage.setItem('app_pin', currentPin);
-          localStorage.setItem('app_username', username.trim());
-          localStorage.setItem('is_authenticated', 'true');
-          sessionStorage.setItem('is_authenticated', 'true');
-          setSubmitting(false);
-          onLogin(true);
-        } else {
-          setError('PINs do not match. Please try again.');
-          setPin('');
-          setSetupPin('');
-          setStep(1);
-        }
-      }
-    } else {
-      setSubmitting(true);
-      try {
-        await apiLoginAuth(currentPin);
-        localStorage.setItem('app_pin', currentPin);
-        localStorage.setItem('app_username', username);
-        localStorage.setItem('is_authenticated', 'true');
-        sessionStorage.setItem('is_authenticated', 'true');
-        onLogin(true);
-      } catch (err) {
-        // Check local fallback
-        const savedPin = localStorage.getItem('app_pin');
-        if (savedPin && currentPin === savedPin) {
-          localStorage.setItem('is_authenticated', 'true');
-          sessionStorage.setItem('is_authenticated', 'true');
-          onLogin(true);
-        } else {
-          setError(err.message || 'Incorrect PIN. Please try again.');
-          setPin('');
-        }
-      } finally {
-        setSubmitting(false);
-      }
-    }
-  };
-
-  const handleResetProfile = async () => {
-    if (confirm('Are you sure you want to reset your PIN and profile? This will not delete gym data, only your login credentials.')) {
-      try {
-        await apiResetAuth();
-      } catch {}
-      localStorage.removeItem('app_pin');
-      localStorage.removeItem('app_username');
-      localStorage.removeItem('is_authenticated');
-      sessionStorage.removeItem('is_authenticated');
-      setIsSetup(true);
-      setUsername('');
-      setPin('');
-      setSetupPin('');
-      setStep(0);
-      setError('');
-    }
-  };
+  }, [handlePinSubmit, pin]);
 
   if (loading) {
     return (
@@ -205,8 +160,23 @@ export default function Login({ onLogin }) {
         <p className="text-gray-500 dark:text-gray-400 text-center text-xs sm:text-sm mb-6 max-w-xs font-medium">
           {isSetup
             ? (step === 0 ? 'Enter your name to set up Gym Management' : step === 1 ? 'Create a 4-digit PIN to secure your app' : 'Re-enter your 4-digit PIN to confirm')
-            : 'Enter your 4-digit PIN (use keyboard or keypad below)'}
+            : 'Sign in with your account username and 4-digit PIN'}
         </p>
+
+        {!isSetup && (
+          <label className="mb-5 w-full text-left text-xs font-semibold text-gray-600 dark:text-gray-300">
+            Account username
+            <input
+              type="text"
+              autoComplete="username"
+              maxLength={50}
+              value={username}
+              onChange={event => { setUsername(event.target.value); setError(''); }}
+              placeholder="Admin username or staff login"
+              className="mt-1.5 w-full rounded-xl border border-gray-300 bg-gray-50 px-3 py-2.5 text-sm text-gray-900 outline-none focus:border-primary-500 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100"
+            />
+          </label>
+        )}
 
         {isSetup && step === 0 ? (
           /* Step 0: Name Input */
@@ -219,7 +189,7 @@ export default function Login({ onLogin }) {
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter' && username.trim()) setStep(1); }}
-                placeholder="Enter your name (e.g. Akhilesh)"
+                placeholder="Enter your name (e.g. John Deo)"
                 className="w-full pl-12 pr-4 py-3.5 border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-700/50 text-gray-900 dark:text-gray-100 rounded-2xl focus:ring-2 focus:ring-primary-500 outline-none font-semibold text-base transition-all"
               />
             </div>
@@ -265,8 +235,9 @@ export default function Login({ onLogin }) {
 
             {/* Error message */}
             {error && (
-              <div className="mb-4 px-4 py-2 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900/50 rounded-xl text-red-600 dark:text-red-400 text-xs font-semibold text-center animate-shake">
-                {error}
+              <div className="mb-4 flex flex-wrap items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-center text-xs font-semibold text-red-600 animate-shake dark:border-red-900/50 dark:bg-red-950/50 dark:text-red-400">
+                <span>{error}</span>
+                {statusUnavailable && <button type="button" onClick={() => { setLoading(true); setStatusRetry(count => count + 1); }} className="underline">Retry connection</button>}
               </div>
             )}
 
@@ -291,7 +262,7 @@ export default function Login({ onLogin }) {
                 </button>
               ))}
 
-              {/* Reset/Cancel button if in setup step 1 or 2 */}
+              {/* Only the Owner/Admin can reset access after signing in. */}
               <div className="flex items-center justify-center">
                 {isSetup && step > 0 ? (
                   <button
@@ -301,16 +272,7 @@ export default function Login({ onLogin }) {
                   >
                     ← Back
                   </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleResetProfile}
-                    className="text-xs font-semibold text-gray-400 hover:text-red-500 dark:hover:text-red-400 p-2 transition-colors"
-                    title="Reset PIN"
-                  >
-                    Reset
-                  </button>
-                )}
+                ) : !isSetup ? <span className="text-center text-[10px] text-gray-400">Ask an Owner/Admin to reset access</span> : null}
               </div>
 
               {/* 0 button */}

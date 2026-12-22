@@ -14,9 +14,23 @@ const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 
-let url = process.env.TURSO_DATABASE_URL;
-if (!url) {
-  const dbPath = path.resolve(__dirname, '..', process.env.DB_PATH || 'data/rasoi.db');
+const databaseProvider = process.env.DB_PROVIDER
+  || (process.env.TURSO_DATABASE_URL ? 'turso' : 'local');
+if (!['local', 'turso'].includes(databaseProvider)) {
+  throw new Error(`Unsupported DB_PROVIDER: ${databaseProvider}`);
+}
+
+let url;
+if (databaseProvider === 'turso') {
+  if (!process.env.TURSO_DATABASE_URL) {
+    throw new Error('TURSO_DATABASE_URL is required when DB_PROVIDER=turso');
+  }
+  url = process.env.TURSO_DATABASE_URL;
+} else {
+  const defaultDbPath = path.resolve(__dirname, '..', '..', 'local-data', 'gym-manager.db');
+  const dbPath = process.env.DB_PATH
+    ? path.resolve(__dirname, '..', process.env.DB_PATH)
+    : defaultDbPath;
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   url = pathToFileURL(dbPath).href;
 }

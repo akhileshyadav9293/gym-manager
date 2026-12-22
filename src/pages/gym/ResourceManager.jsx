@@ -71,15 +71,16 @@ const resourceConfig = {
 
 const inputClass = 'w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-gray-800 outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-100 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 dark:focus:ring-primary-900';
 
-function displayValue(field, value, trainers) {
+function displayValue(field, value, trainers, record) {
   if (field === 'active') return value ? 'Available' : 'Hidden';
-  if (field === 'trainerId') return trainers.find(trainer => trainer.id === value)?.name || 'Unassigned';
+  if (field === 'trainerId') return record.trainerName || trainers.find(trainer => trainer.id === value)?.name || 'Unassigned';
   if (!value) return '—';
   return String(value).replace(/\b\w/g, char => char.toUpperCase());
 }
 
 export default function ResourceManager({ resource }) {
   const config = resourceConfig[resource];
+  const canManageResources = ['Owner/Admin', 'Manager'].includes(localStorage.getItem('app_role'));
   const [records, setRecords] = useState([]);
   const [trainers, setTrainers] = useState([]);
   const [search, setSearch] = useState('');
@@ -96,7 +97,7 @@ export default function ResourceManager({ resource }) {
     try {
       const [items, trainerItems] = await Promise.all([
         apiGetGymResource(resource),
-        resource === 'classes' ? apiGetGymResource('trainers') : Promise.resolve([]),
+        resource === 'classes' && canManageResources ? apiGetGymResource('trainers') : Promise.resolve([]),
       ]);
       setRecords(items);
       setTrainers(trainerItems);
@@ -172,9 +173,9 @@ export default function ResourceManager({ resource }) {
           <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">{config.title}</h1>
           <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">{config.description}</p>
         </div>
-        <button onClick={openNew} className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-primary-700">
+        {canManageResources && <button onClick={openNew} className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-primary-700">
           <Plus className="h-4 w-4" /> Add {config.singular}
-        </button>
+        </button>}
       </div>
 
       <div className="mb-4 flex max-w-sm items-center gap-2 rounded-xl border border-gray-200 bg-white px-3 dark:border-gray-700 dark:bg-gray-800">
@@ -190,27 +191,27 @@ export default function ResourceManager({ resource }) {
             <thead className="bg-gray-50 text-xs uppercase text-gray-500 dark:bg-gray-800/80 dark:text-gray-400">
               <tr>
                 {config.columns.map(field => <th key={field} className="px-5 py-3 font-semibold">{field === 'durationDays' ? 'Duration' : field === 'trainerId' ? 'Trainer' : field}</th>)}
-                <th className="px-5 py-3 text-right font-semibold">Actions</th>
+                {canManageResources && <th className="px-5 py-3 text-right font-semibold">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
               {loading ? (
-                <tr><td colSpan={config.columns.length + 1} className="px-5 py-10 text-center text-sm text-gray-500">Loading...</td></tr>
+                <tr><td colSpan={config.columns.length + Number(canManageResources)} className="px-5 py-10 text-center text-sm text-gray-500">Loading...</td></tr>
               ) : filteredRecords.length === 0 ? (
-                <tr><td colSpan={config.columns.length + 1} className="px-5 py-10 text-center text-sm text-gray-500">No records yet. Add your first {config.singular}.</td></tr>
+                <tr><td colSpan={config.columns.length + Number(canManageResources)} className="px-5 py-10 text-center text-sm text-gray-500">No records yet.{canManageResources ? ` Add your first ${config.singular}.` : ''}</td></tr>
               ) : filteredRecords.map(record => (
                 <tr key={record.id} className="text-sm text-gray-700 dark:text-gray-200">
                   {config.columns.map(field => (
                     <td key={field} className="px-5 py-4">
                       {field === 'price' ? `₹${Number(record[field] || 0).toLocaleString('en-IN')}` :
                         field === 'durationDays' ? `${record[field]} days` :
-                          displayValue(field, record[field], trainers)}
+                          displayValue(field, record[field], trainers, record)}
                     </td>
                   ))}
-                  <td className="px-5 py-4 text-right">
+                  {canManageResources && <td className="px-5 py-4 text-right">
                     <button onClick={() => openEdit(record)} aria-label={`Edit ${record.name}`} className="mr-1 rounded-lg p-2 text-gray-500 hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-gray-700"><Pencil className="h-4 w-4" /></button>
                     <button onClick={() => handleDelete(record)} aria-label={`Delete ${record.name}`} className="rounded-lg p-2 text-gray-500 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40"><Trash2 className="h-4 w-4" /></button>
-                  </td>
+                  </td>}
                 </tr>
               ))}
             </tbody>

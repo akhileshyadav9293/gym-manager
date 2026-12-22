@@ -1,258 +1,395 @@
-import { useEffect, useState } from 'react';
-import { Activity, ArrowRight, CalendarCheck, CircleDollarSign, Clock3, Dumbbell, UsersRound, Wallet } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Activity,
+  Bell,
+  CalendarCheck,
+  CalendarRange,
+  ChevronRight,
+  CircleDollarSign,
+  Clock3,
+  Dumbbell,
+  RefreshCw,
+  UsersRound,
+  Wallet,
+} from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { apiGetGymDashboard } from '../../lib/api';
 import { localDate } from '../../lib/dates';
+import {
+  AttendanceAnalytics,
+  ExpenseAnalytics,
+  MembershipAnalytics,
+  RecentActivities,
+  RecentTransactions,
+  RevenueAnalytics,
+  UpcomingRenewals,
+} from './dashboard/DashboardSections';
+import {
+  DashboardKpiCard,
+  DashboardSkeleton,
+} from './dashboard/DashboardWidgets';
+import {
+  CHART_PRESETS,
+  DATE_PRESETS,
+  comparePeriods,
+  formatCurrency,
+  formatLongDate,
+  formatRange,
+  getGreeting,
+  getPresetRange,
+} from './dashboard/dashboardUtils';
+import './dashboard/dashboard.css';
 
-const money = amount => `₹${Number(amount || 0).toLocaleString('en-IN')}`;
+const additionalRangeOptions = [
+  { value: 'thisWeek', label: 'This week' },
+  { value: 'lastSixMonths', label: 'Last 6 months' },
+];
+const rangeOptions = [
+  ...DATE_PRESETS.filter(item => item.value !== 'custom'),
+  ...additionalRangeOptions,
+  DATE_PRESETS.find(item => item.value === 'custom'),
+];
 
-function DashboardHeader() {
+function isValidRange(from, to) {
+  const validDate = value => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const parsed = new Date(`${value}T00:00:00.000Z`);
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+  };
+  if (!validDate(from) || !validDate(to) || from > to) return false;
+  const days = Math.round((Date.parse(`${to}T00:00:00.000Z`) - Date.parse(`${from}T00:00:00.000Z`)) / 86400000) + 1;
+  return days >= 1 && days <= 366;
+}
+
+function DashboardHeader({
+  data,
+  username,
+  preset,
+  range,
+  onPresetChange,
+  onDateChange,
+  expiryDays,
+  onExpiryDaysChange,
+  onRefresh,
+  refreshing,
+}) {
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const notificationsCount = (data?.upcomingMembershipExpiries.length || 0) + (data?.pendingPaymentCount || 0);
+  const gymName = data?.gymName || 'FitGM';
+
   return (
-    <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-      <div>
-        <p className="text-sm font-semibold text-primary-600 dark:text-primary-400">
-          {new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}
-        </p>
-        <h1 className="mt-1 text-2xl font-bold text-gray-900 dark:text-gray-100">Gym overview</h1>
-        <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-          Your members, operations, and finances at a glance.
-        </p>
+    <header className="mb-5">
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <nav aria-label="Dashboard breadcrumb" className="flex items-center gap-1.5 text-xs dashboard-muted">
+          <Link to="/" className="hover:text-blue-700 dark:hover:text-blue-300">Home</Link>
+          <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+          <span className="font-semibold" aria-current="page">Dashboard</span>
+        </nav>
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setNotificationsOpen(open => !open)}
+            aria-label={`Notifications${notificationsCount ? `, ${notificationsCount} items` : ''}`}
+            aria-expanded={notificationsOpen}
+            className="dashboard-control relative inline-flex h-10 w-10 items-center justify-center hover:text-blue-700 dark:hover:text-blue-300"
+          >
+            <Bell className="h-4.5 w-4.5" aria-hidden="true" />
+            {notificationsCount > 0 && <span className="absolute -right-1 -top-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-600 px-1 text-[10px] font-bold text-white">{Math.min(notificationsCount, 99)}</span>}
+          </button>
+          {notificationsOpen && (
+            <div className="dashboard-card absolute right-0 top-12 z-30 w-72 p-4 shadow-xl">
+              <p className="font-semibold">Gym alerts</p>
+              <p className="mt-2 text-sm dashboard-muted">
+                {data?.upcomingMembershipExpiries.length || 0} memberships in the selected expiry window
+              </p>
+              <p className="mt-1 text-sm dashboard-muted">
+                {data?.pendingPaymentCount || 0} members have an outstanding balance
+              </p>
+              <a href="#upcoming-renewals" onClick={() => setNotificationsOpen(false)} className="mt-4 inline-flex text-sm font-semibold text-blue-700 hover:underline dark:text-blue-300">Review renewals</a>
+            </div>
+          )}
+        </div>
       </div>
-      <Link to="/attendance" className="inline-flex items-center gap-2 rounded-xl bg-primary-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-primary-700">
-        <CalendarCheck className="h-4 w-4" /> Open attendance
-      </Link>
+
+      <div className="flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
+        <div className="max-w-2xl">
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-blue-700 dark:text-blue-300">{gymName} · Membership &amp; Operations</p>
+          <h1 className="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">{getGreeting()}, {username}!</h1>
+          <p className="mt-1 text-sm dashboard-muted">Here&apos;s what&apos;s happening with your gym today.</p>
+          <p className="mt-3 inline-flex items-center gap-2 text-sm font-medium dashboard-muted">
+            <CalendarRange className="h-4 w-4 text-blue-600 dark:text-blue-300" aria-hidden="true" />
+            {formatLongDate(localDate())}
+          </p>
+          <p className="mt-1 text-xs dashboard-muted">Analytics period: {formatRange(range.from, range.to)}</p>
+        </div>
+
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="min-w-44 text-xs font-semibold dashboard-muted">
+            Dashboard period
+            <select value={preset} onChange={event => onPresetChange(event.target.value)} className="dashboard-control mt-1 block w-full px-3 text-sm font-medium">
+              {rangeOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+          </label>
+          {preset === 'custom' && (
+            <>
+              <label className="text-xs font-semibold dashboard-muted">
+                From
+                <input type="date" value={range.from} onChange={event => onDateChange('from', event.target.value)} className="dashboard-control mt-1 block px-3 text-sm font-medium" />
+              </label>
+              <label className="text-xs font-semibold dashboard-muted">
+                To
+                <input type="date" value={range.to} onChange={event => onDateChange('to', event.target.value)} className="dashboard-control mt-1 block px-3 text-sm font-medium" />
+              </label>
+            </>
+          )}
+          <label className="text-xs font-semibold dashboard-muted">
+            Renewals
+            <select value={expiryDays} onChange={event => onExpiryDaysChange(Number(event.target.value))} className="dashboard-control mt-1 block px-3 text-sm font-medium">
+              <option value="0">Today</option>
+              <option value="7">Next 7 days</option>
+              <option value="15">Next 15 days</option>
+              <option value="30">Next 30 days</option>
+            </select>
+          </label>
+          <button type="button" onClick={onRefresh} disabled={refreshing} className="dashboard-control inline-flex items-center gap-2 px-3 text-sm font-semibold transition-colors hover:border-blue-300 hover:text-blue-700 disabled:opacity-50 dark:hover:text-blue-300">
+            <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
+            <span className="sr-only sm:not-sr-only">Refresh</span>
+          </button>
+        </div>
+      </div>
+    </header>
+  );
+}
+
+function ErrorNotice({ message, onRetry, stale = false }) {
+  return (
+    <div role="alert" className="mb-5 flex flex-col gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-200 sm:flex-row sm:items-center sm:justify-between">
+      <span>{message}{stale ? ' Showing the last successfully loaded dashboard.' : ''}</span>
+      <button type="button" onClick={onRetry} className="shrink-0 font-semibold underline">Try again</button>
     </div>
   );
 }
 
-function DashboardSkeleton() {
+function OperationsSnapshot({ data }) {
   return (
-    <section aria-label="Loading gym dashboard" className="animate-pulse">
-      <div className="mb-6 flex items-end justify-between">
-        <div className="space-y-2">
-          <div className="h-4 w-36 rounded bg-gray-200 dark:bg-gray-700" />
-          <div className="h-7 w-48 rounded bg-gray-200 dark:bg-gray-700" />
-          <div className="h-4 w-72 max-w-full rounded bg-gray-200 dark:bg-gray-700" />
-        </div>
-        <div className="h-10 w-40 rounded-xl bg-gray-200 dark:bg-gray-700" />
-      </div>
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {Array.from({ length: 4 }, (_, index) => (
-          <div key={index} className="h-36 rounded-2xl border border-gray-100 bg-white p-5 dark:border-gray-700 dark:bg-gray-800">
-            <div className="h-10 w-10 rounded-xl bg-gray-200 dark:bg-gray-700" />
-            <div className="mt-4 h-4 w-28 rounded bg-gray-200 dark:bg-gray-700" />
-            <div className="mt-2 h-8 w-16 rounded bg-gray-200 dark:bg-gray-700" />
-          </div>
-        ))}
-      </div>
-      <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1.3fr)_minmax(280px,0.7fr)]">
-        <div className="h-72 rounded-2xl border border-gray-100 bg-white dark:border-gray-700 dark:bg-gray-800" />
-        <div className="h-72 rounded-2xl border border-gray-100 bg-white dark:border-gray-700 dark:bg-gray-800" />
-      </div>
+    <section aria-label="Gym operations snapshot" className="dashboard-card flex flex-wrap items-center gap-x-6 gap-y-3 px-5 py-4">
+      <span className="text-xs font-bold uppercase tracking-wide dashboard-muted">Operations</span>
+      <span className="inline-flex items-center gap-2 text-sm"><Activity className="h-4 w-4 text-violet-600 dark:text-violet-300" aria-hidden="true" /><strong>{data.activeTrainers}</strong><span className="dashboard-muted">active trainers</span></span>
+      <span className="inline-flex items-center gap-2 text-sm"><CalendarCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-300" aria-hidden="true" /><strong>{data.classesScheduledToday}</strong><span className="dashboard-muted">classes on {data.period.to}</span></span>
+      <span className="inline-flex items-center gap-2 text-sm"><Dumbbell className="h-4 w-4 text-amber-600 dark:text-amber-300" aria-hidden="true" /><strong>{data.equipmentAlerts.needsMaintenance}</strong><span className="dashboard-muted">equipment alerts</span></span>
+      <Link to="/attendance" className="ml-auto inline-flex items-center gap-1 text-sm font-semibold text-blue-700 hover:underline dark:text-blue-300">Open attendance <ChevronRight className="h-4 w-4" /></Link>
     </section>
   );
 }
 
-function formatTime(value) {
-  if (!value) return '—';
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime())
-    ? '—'
-    : parsed.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-}
-
 export default function GymDashboard() {
+  const [username] = useState(() => localStorage.getItem('app_username') || 'Admin');
+  const [preset, setPreset] = useState('thisMonth');
+  const [range, setRange] = useState(() => getPresetRange('thisMonth'));
+  const [expiryDays, setExpiryDays] = useState(30);
+  const [chartMode, setChartMode] = useState('line');
   const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [requestStatus, setRequestStatus] = useState({ key: '', error: '' });
   const [reload, setReload] = useState(0);
+  const requestKey = `${range.from}:${range.to}:${expiryDays}:${reload}`;
+  const invalidRange = !isValidRange(range.from, range.to);
+  const loading = !invalidRange && requestStatus.key !== requestKey;
+  const error = invalidRange
+    ? 'Choose a valid date range no longer than 366 days.'
+    : requestStatus.key === requestKey ? requestStatus.error : '';
 
   useEffect(() => {
     let cancelled = false;
-    apiGetGymDashboard(localDate())
+    if (!isValidRange(range.from, range.to)) return () => { cancelled = true; };
+    apiGetGymDashboard({ from: range.from, to: range.to, expiryDays })
       .then(result => {
-        if (!cancelled) setData(result);
+        if (!cancelled) {
+          setData(result);
+          setRequestStatus({ key: requestKey, error: '' });
+        }
       })
-      .catch(err => {
-        if (!cancelled) setError(err.message || 'Could not load the gym dashboard.');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
+      .catch(requestError => {
+        if (!cancelled) {
+          setRequestStatus({
+            key: requestKey,
+            error: requestError.message || 'Could not load dashboard data.',
+          });
+        }
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [reload]);
+    return () => { cancelled = true; };
+  }, [range.from, range.to, expiryDays, reload, requestKey]);
 
-  if (loading) return <DashboardSkeleton />;
+  const currentRangeIsChartPreset = CHART_PRESETS.some(item => item.value === preset);
+  const setPresetRange = value => {
+    setPreset(value);
+    if (value !== 'custom') setRange(getPresetRange(value));
+  };
+  const setCustomDate = (field, value) => {
+    setPreset('custom');
+    setRange(current => ({ ...current, [field]: value }));
+  };
+  const onChartPresetChange = value => {
+    if (value === 'selected') return;
+    setPresetRange(value);
+  };
+  const refresh = () => setReload(value => value + 1);
 
-  if (error || !data) {
+  const kpis = useMemo(() => {
+    if (!data) return [];
+    return [
+      {
+        label: 'Total members',
+        value: data.totalMembers.toLocaleString(),
+        detail: `${data.activeMembers} active · ${data.inactiveMembers} inactive · ${data.newMembers} new in range`,
+        trend: comparePeriods(data.totalMembers, data.totalMembersPrevious),
+        icon: UsersRound,
+        href: '/members',
+        tooltip: 'Registered members and their status at the end of the selected period.',
+        accent: 'blue',
+      },
+      {
+        label: 'Active members',
+        value: data.activeMembers.toLocaleString(),
+        detail: `${data.activePercentage}% of registered members`,
+        trend: comparePeriods(data.activeMembers, data.activeMembersPrevious),
+        icon: UsersRound,
+        href: '/members',
+        tooltip: 'Membership status is calculated from the recorded membership dates and status rules.',
+        accent: 'emerald',
+      },
+      {
+        label: 'Attendance check-ins',
+        value: data.periodCheckIns.toLocaleString(),
+        detail: `${data.periodUniqueMembers} unique members in range`,
+        trend: comparePeriods(data.periodCheckIns, data.previousPeriodCheckIns),
+        icon: CalendarCheck,
+        href: '/attendance',
+        tooltip: 'Total visits and unique members from attendance records.',
+        accent: 'violet',
+      },
+      {
+        label: 'Revenue collected',
+        value: formatCurrency(data.revenue, data.currency),
+        detail: `${data.recentTransactionsTotal} payment records`,
+        trend: comparePeriods(data.revenue, data.previousRevenue),
+        icon: CircleDollarSign,
+        href: '/reports',
+        tooltip: 'Recorded successful payments for the selected period.',
+        accent: 'blue',
+      },
+      {
+        label: 'Pending payments',
+        value: formatCurrency(data.pendingPayments, data.currency),
+        detail: `${data.pendingPaymentCount} members · current outstanding balance`,
+        icon: Wallet,
+        href: '/payments',
+        tooltip: 'Outstanding balances on memberships not cancelled or expired.',
+        accent: 'rose',
+      },
+      {
+        label: 'Expiring memberships',
+        value: data.upcomingMembershipExpiries.length.toLocaleString(),
+        detail: `Within ${expiryDays === 0 ? 'today' : `the next ${expiryDays} days`}`,
+        icon: Clock3,
+        href: '#upcoming-renewals',
+        tooltip: 'Active memberships expiring in the selected upcoming window.',
+        accent: 'amber',
+      },
+      {
+        label: 'Expenses',
+        value: formatCurrency(data.expenses, data.currency),
+        detail: `${data.expenseBreakdown.length} expense categories`,
+        trend: comparePeriods(data.expenses, data.previousExpenses),
+        icon: Wallet,
+        href: '/expenses/history',
+        tooltip: 'Expense records for the selected period.',
+        accent: 'rose',
+      },
+      {
+        label: 'Net profit',
+        value: formatCurrency(data.netProfit, data.currency),
+        detail: 'Revenue minus expenses for selected period',
+        trend: comparePeriods(data.netProfit, data.previousNetProfit),
+        icon: CircleDollarSign,
+        href: '/reports',
+        tooltip: 'Collected revenue less recorded expenses for the selected period.',
+        accent: data.netProfit < 0 ? 'rose' : 'emerald',
+      },
+    ];
+  }, [data, expiryDays]);
+
+  if (loading && !data) return <DashboardSkeleton />;
+
+  if (!data) {
     return (
-      <section>
-        <DashboardHeader />
-        <div role="alert" className="flex flex-col gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300 sm:flex-row sm:items-center sm:justify-between">
-          <span>{error || 'Dashboard data is unavailable.'}</span>
-          <button
-            type="button"
-            className="font-semibold underline"
-            onClick={() => {
-              setError('');
-              setLoading(true);
-              setReload(value => value + 1);
-            }}
-          >
-            Try again
-          </button>
-        </div>
+      <section className="dashboard-page">
+        <DashboardHeader
+          data={null}
+          username={username}
+          preset={preset}
+          range={range}
+          onPresetChange={setPresetRange}
+          onDateChange={setCustomDate}
+          expiryDays={expiryDays}
+          onExpiryDaysChange={setExpiryDays}
+          onRefresh={refresh}
+          refreshing={loading}
+        />
+        {error && <ErrorNotice message={error} onRetry={refresh} />}
       </section>
     );
   }
 
-  const stats = [
-    {
-      label: 'Active members',
-      value: data.activeMembers,
-      detail: `${data.totalMembers} total registered`,
-      icon: UsersRound,
-      color: 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300',
-    },
-    {
-      label: "Today's visits",
-      value: data.todayVisits,
-      detail: `${data.membersNotCheckedIn} active members have not checked in`,
-      icon: CalendarCheck,
-      color: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300',
-    },
-    {
-      label: 'Trainers',
-      value: data.activeTrainers,
-      detail: `${data.classesScheduledToday} classes scheduled today`,
-      icon: Activity,
-      color: 'bg-violet-50 text-violet-700 dark:bg-violet-950/40 dark:text-violet-300',
-    },
-    {
-      label: 'Equipment alerts',
-      value: data.equipmentAlerts.needsMaintenance,
-      detail: `${data.equipmentAlerts.damagedOrUnavailable} damaged or unavailable`,
-      icon: Dumbbell,
-      color: 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300',
-    },
-  ];
-
-  const quickLinks = [
-    { label: 'Add member', to: '/members/new' },
-    { label: 'Record attendance', to: '/attendance' },
-    { label: 'Create payment', to: '/payments' },
-    { label: 'Add expense', to: '/expenses/add' },
-  ];
-
   return (
-    <section>
-      <DashboardHeader />
+    <section className="dashboard-page space-y-5">
+      <DashboardHeader
+        data={data}
+        username={username}
+        preset={preset}
+        range={range}
+        onPresetChange={setPresetRange}
+        onDateChange={setCustomDate}
+        expiryDays={expiryDays}
+        onExpiryDaysChange={setExpiryDays}
+        onRefresh={refresh}
+        refreshing={loading}
+      />
+
+      {error && <ErrorNotice message={error} onRetry={refresh} stale />}
+      {loading && <div role="status" className="h-1 overflow-hidden rounded-full bg-blue-100 dark:bg-slate-700"><div className="h-full w-1/3 animate-pulse rounded-full bg-blue-600" /></div>}
+
+      {!data.totalMembers && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-blue-200 bg-blue-50 px-5 py-4 text-sm text-blue-900 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-200">
+          <span>No members are registered for this date. Add a member to begin tracking gym activity.</span>
+          <Link to="/members/new" className="font-semibold underline">Add your first member</Link>
+        </div>
+      )}
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {stats.map(({ label, value, detail, icon: Icon, color }) => (
-          <div key={label} className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm dark:border-gray-700 dark:bg-gray-800">
-            <div className="flex items-start justify-between">
-              <span className={`flex h-11 w-11 items-center justify-center rounded-xl ${color}`}>
-                <Icon className="h-5 w-5" />
-              </span>
-              <span className="text-xs font-medium text-gray-400">Today</span>
-            </div>
-            <p className="mt-4 text-sm text-gray-500 dark:text-gray-400">{label}</p>
-            <p className="mt-1 text-3xl font-bold text-gray-900 dark:text-gray-100">{value}</p>
-            <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">{detail}</p>
-          </div>
-        ))}
+        {kpis.map(card => <DashboardKpiCard key={card.label} {...card} />)}
       </div>
 
-      <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1.3fr)_minmax(280px,0.7fr)]">
-        <div className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm dark:border-gray-700 dark:bg-gray-800">
-          <div className="mb-4 flex items-center justify-between">
-            <div>
-              <h2 className="font-semibold text-gray-900 dark:text-gray-100">Recent visits</h2>
-              <p className="mt-1 text-xs text-gray-500">Latest member check-ins</p>
-            </div>
-            <Link to="/attendance" className="inline-flex items-center gap-1 text-sm font-semibold text-primary-600 hover:text-primary-700">
-              View all attendance <ArrowRight className="h-4 w-4" />
-            </Link>
-          </div>
-          {data.recentVisits.length ? (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[620px] text-left text-sm">
-                <thead className="text-xs uppercase text-gray-500 dark:text-gray-400">
-                  <tr>
-                    <th className="px-2 py-2 font-medium">Member</th>
-                    <th className="px-2 py-2 font-medium">Member ID</th>
-                    <th className="px-2 py-2 font-medium">Check-in</th>
-                    <th className="px-2 py-2 font-medium">Check-out</th>
-                    <th className="px-2 py-2 font-medium">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
-                  {data.recentVisits.map(visit => (
-                    <tr key={visit.id}>
-                      <td className="px-2 py-3 font-medium text-gray-800 dark:text-gray-100">{visit.memberName}</td>
-                      <td className="px-2 py-3 text-gray-500 dark:text-gray-400">{visit.memberCode}</td>
-                      <td className="px-2 py-3 text-gray-600 dark:text-gray-300">{formatTime(visit.checkIn)}</td>
-                      <td className="px-2 py-3 text-gray-600 dark:text-gray-300">{formatTime(visit.checkOut)}</td>
-                      <td className="px-2 py-3 capitalize text-gray-600 dark:text-gray-300">{visit.status || '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <div className="py-10 text-center text-sm text-gray-500">
-              <Clock3 className="mx-auto mb-2 h-6 w-6 text-gray-300" />
-              No visits recorded yet.
-            </div>
-          )}
-        </div>
+      <OperationsSnapshot data={data} />
 
-        <div className="space-y-5">
-          <div className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm dark:border-gray-700 dark:bg-gray-800">
-            <div className="mb-3 flex items-center gap-2 text-gray-500">
-              <CircleDollarSign className="h-4 w-4" />
-              <span className="text-sm font-medium">This month</span>
-            </div>
-            <div className="grid grid-cols-3 gap-3">
-              <div>
-                <p className="text-xs text-gray-500">Collected</p>
-                <p className="mt-1 text-lg font-bold text-emerald-700 dark:text-emerald-300">{money(data.monthlyCollections)}</p>
-              </div>
-              <div>
-                <p className="text-xs text-gray-500">Expenses</p>
-                <p className="mt-1 text-lg font-bold text-rose-600 dark:text-rose-300">{money(data.monthlyExpenses)}</p>
-              </div>
-              <div>
-                <p className="text-xs text-gray-500">Net balance</p>
-                <p className="mt-1 text-lg font-bold text-gray-900 dark:text-gray-100">{money(data.netBalance)}</p>
-              </div>
-            </div>
-            <Link to="/reports" className="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-primary-600 hover:text-primary-700">
-              View reports <ArrowRight className="h-4 w-4" />
-            </Link>
-          </div>
+      <div className="grid gap-5 xl:grid-cols-2">
+        <RevenueAnalytics
+          data={data}
+          currency={data.currency}
+          chartMode={chartMode}
+          onChartModeChange={setChartMode}
+          rangePreset={currentRangeIsChartPreset ? preset : 'selected'}
+          onPresetChange={onChartPresetChange}
+        />
+        <AttendanceAnalytics data={data} />
+        <MembershipAnalytics data={data} />
+        <ExpenseAnalytics data={data} currency={data.currency} />
+      </div>
 
-          <div className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm dark:border-gray-700 dark:bg-gray-800">
-            <div className="mb-3 flex items-center gap-2 text-gray-500">
-              <Wallet className="h-4 w-4" />
-              <span className="text-sm font-medium">Quick links</span>
-            </div>
-            <div className="grid grid-cols-2 gap-2 text-sm">
-              {quickLinks.map(link => (
-                <Link
-                  key={link.to}
-                  to={link.to}
-                  className="rounded-xl bg-gray-50 p-3 font-medium text-gray-700 hover:bg-primary-50 dark:bg-gray-700/50 dark:text-gray-200"
-                >
-                  {link.label}
-                </Link>
-              ))}
-            </div>
-          </div>
-        </div>
+      <UpcomingRenewals data={data} expiryDays={expiryDays} onExpiryDaysChange={setExpiryDays} />
+
+      <div className="grid gap-5 xl:grid-cols-2">
+        <RecentTransactions data={data} currency={data.currency} />
+        <RecentActivities data={data} />
       </div>
     </section>
   );

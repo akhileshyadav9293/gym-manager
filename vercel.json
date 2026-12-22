@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://gym-management.onrender.com/api/:path*"
+    }
+  ]
+}

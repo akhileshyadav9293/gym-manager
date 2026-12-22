@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Activity, CalendarRange, Clock3, Download, TrendingUp, UsersRound } from 'lucide-react';
+import { Activity, CalendarRange, Clock3, Download, Share2, TrendingUp, UsersRound } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { apiDownloadAttendanceCsv, apiGetAttendanceReports } from '../../lib/api';
+import { apiDownloadAttendanceCsv, apiGetAttendanceCsv, apiGetAttendanceReports } from '../../lib/api';
 import { localDate } from '../../lib/dates';
 
 const today = () => localDate();
@@ -21,6 +21,17 @@ function ReportCard({ title, children }) {
   return <section className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm dark:border-gray-700 dark:bg-gray-800"><h2 className="mb-4 font-semibold text-gray-900 dark:text-gray-100">{title}</h2>{children}</section>;
 }
 
+function downloadCsv(blob, filename) {
+  const downloadUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = downloadUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+}
+
 export default function AttendanceReports() {
   const [from, setFrom] = useState(monthStart());
   const [to, setTo] = useState(today());
@@ -29,6 +40,7 @@ export default function AttendanceReports() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -67,6 +79,36 @@ export default function AttendanceReports() {
     }
   };
 
+  const shareCsv = async () => {
+    setSharing(true);
+    setError('');
+    setNotice('');
+    try {
+      const { blob, filename } = await apiGetAttendanceCsv({ from, to });
+      if (typeof File === 'function'
+        && typeof navigator.share === 'function'
+        && typeof navigator.canShare === 'function'
+      ) {
+        const file = new File([blob], filename, { type: 'text/csv;charset=utf-8' });
+        if (navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            files: [file],
+            title: 'FitGM attendance report',
+            text: `Attendance records from ${from} through ${to}.`,
+          });
+          setNotice('Attendance CSV shared.');
+          return;
+        }
+      }
+      downloadCsv(blob, filename);
+      setNotice('File sharing is unavailable; the attendance CSV was downloaded instead.');
+    } catch (err) {
+      if (err.name !== 'AbortError') setError(err.message || 'Could not share attendance report.');
+    } finally {
+      setSharing(false);
+    }
+  };
+
   const maxDailyVisits = Math.max(1, ...(data?.dailyVisits || []).map(day => day.visits));
 
   return (
@@ -77,10 +119,13 @@ export default function AttendanceReports() {
           <h1 className="mt-2 text-2xl font-bold text-gray-900 dark:text-gray-100">Attendance reports</h1>
           <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">Analyze visit trends and member attendance from recorded check-ins.</p>
         </div>
-        <button type="button" disabled={exporting} onClick={exportCsv} className="inline-flex items-center justify-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"><Download className="h-4 w-4" />{exporting ? 'Exporting…' : 'Export CSV'}</button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" disabled={exporting || sharing} onClick={exportCsv} className="inline-flex items-center justify-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"><Download className="h-4 w-4" />{exporting ? 'Exporting…' : 'Export CSV'}</button>
+          <button type="button" disabled={exporting || sharing} onClick={shareCsv} className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-primary-700 disabled:opacity-50">{sharing ? <Download className="h-4 w-4 animate-pulse" /> : <Share2 className="h-4 w-4" />}{sharing ? 'Preparing…' : 'Share CSV'}</button>
+        </div>
       </div>
 
-      {error && <p role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">{error}</p>}
+      {error && <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300"><span>{error}</span>{!data && <button type="button" onClick={() => { setLoading(true); loadData(); }} className="font-semibold underline">Retry</button>}</div>}
       {notice && <p role="status" className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300">{notice}</p>}
 
       <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-gray-100 bg-white p-4 dark:border-gray-700 dark:bg-gray-800 sm:flex-row sm:items-center">

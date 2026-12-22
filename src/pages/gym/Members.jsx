@@ -4,10 +4,12 @@ import {
   CalendarDays,
   ChevronLeft,
   ChevronRight,
+  Download,
   Eye,
   Pencil,
   Plus,
   Search,
+  Share2,
   ShieldCheck,
   ShieldOff,
   Trash2,
@@ -30,6 +32,23 @@ const statusClass = {
   pending: 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300',
 };
 
+function csvCell(value) {
+  const text = String(value ?? '');
+  const safe = /^[=+\-@]/.test(text) ? `'${text}` : text;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+function downloadCsv(content, filename) {
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function StatCard({ label, value, tint, loading }) {
   return (
     <div className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm dark:border-gray-700 dark:bg-gray-800">
@@ -41,6 +60,7 @@ function StatCard({ label, value, tint, loading }) {
 }
 
 export default function Members() {
+  const canManageMembers = localStorage.getItem('app_role') !== 'Trainer';
   const [members, setMembers] = useState([]);
   const [plans, setPlans] = useState([]);
   const [stats, setStats] = useState({ totalMembers: 0, activeMembers: 0, expiredMembers: 0, suspendedMembers: 0 });
@@ -62,6 +82,10 @@ export default function Members() {
   const [loading, setLoading] = useState(true);
   const [busyMember, setBusyMember] = useState('');
   const [error, setError] = useState('');
+  const [exporting, setExporting] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [exportError, setExportError] = useState('');
+  const [exportNotice, setExportNotice] = useState('');
   const requestId = useRef(0);
 
   const loadData = useCallback(async () => {
@@ -96,6 +120,8 @@ export default function Members() {
 
   const changeFilter = (key, value) => {
     setPage(1);
+    setExportError('');
+    setExportNotice('');
     setFilters(current => ({ ...current, [key]: value }));
   };
 
@@ -129,6 +155,103 @@ export default function Members() {
 
   const planNames = new Map(plans.map(plan => [plan.id, plan.name]));
 
+  const getAllFilteredMembers = async () => {
+    const params = { ...filters, page: '1', pageSize: '100' };
+    Object.keys(params).forEach(key => { if (!params[key] || params[key] === 'all') delete params[key]; });
+    const firstPage = await apiGetGymMembers(params);
+    if (!Array.isArray(firstPage.items) || !Number.isInteger(firstPage.totalPages) || firstPage.totalPages < 0) {
+      throw new Error('The members service returned an invalid export response.');
+    }
+
+    const allMembers = [...firstPage.items];
+    for (let requestedPage = 2; requestedPage <= firstPage.totalPages; requestedPage += 1) {
+      const result = await apiGetGymMembers({ ...params, page: String(requestedPage) });
+      if (!Array.isArray(result.items)) {
+        throw new Error('The members service returned an invalid export response.');
+      }
+      allMembers.push(...result.items);
+    }
+    return allMembers;
+  };
+
+  const buildMembersCsv = allMembers => {
+    const rows = [
+      ['Member ID', 'Member Name', 'Mobile Number', 'Email', 'Membership Plan', 'Joining Date', 'Expiry Date', 'Status'],
+      ...allMembers.map(member => [
+        member.memberCode,
+        member.name,
+        member.phone,
+        member.email,
+        member.membershipPlanName || planNames.get(member.membershipPlanId) || '',
+        member.joiningDate || member.createdAt?.slice(0, 10) || '',
+        member.endDate,
+        member.status,
+      ]),
+    ];
+    const content = `\uFEFF${rows.map(row => row.map(csvCell).join(',')).join('\r\n')}`;
+    return {
+      content,
+      filename: `fitgm-members-${new Date().toISOString().slice(0, 10)}.csv`,
+    };
+  };
+
+  const exportCsv = async () => {
+    setExporting(true);
+    setExportError('');
+    setExportNotice('');
+    try {
+      const allMembers = await getAllFilteredMembers();
+      if (!allMembers.length) {
+        setExportNotice('No members match the current filters.');
+        return;
+      }
+      const csv = buildMembersCsv(allMembers);
+      downloadCsv(csv.content, csv.filename);
+      setExportNotice(`Downloaded ${allMembers.length} filtered member${allMembers.length === 1 ? '' : 's'} as CSV.`);
+    } catch (exportFailure) {
+      setExportError(exportFailure.message || 'Could not export members.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const shareCsv = async () => {
+    setSharing(true);
+    setExportError('');
+    setExportNotice('');
+    try {
+      const allMembers = await getAllFilteredMembers();
+      if (!allMembers.length) {
+        setExportNotice('No members match the current filters.');
+        return;
+      }
+      const csv = buildMembersCsv(allMembers);
+      if (typeof File === 'function'
+        && typeof navigator.share === 'function'
+        && typeof navigator.canShare === 'function'
+      ) {
+        const file = new File([csv.content], csv.filename, { type: 'text/csv;charset=utf-8' });
+        if (navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            files: [file],
+            title: 'FitGM members',
+            text: `Member list with ${allMembers.length} filtered record${allMembers.length === 1 ? '' : 's'}.`,
+          });
+          setExportNotice('Members CSV shared.');
+          return;
+        }
+      }
+      downloadCsv(csv.content, csv.filename);
+      setExportNotice('File sharing is unavailable; the filtered CSV was downloaded instead.');
+    } catch (shareFailure) {
+      if (shareFailure.name !== 'AbortError') {
+        setExportError(shareFailure.message || 'Could not share members CSV.');
+      }
+    } finally {
+      setSharing(false);
+    }
+  };
+
   return (
     <section>
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
@@ -137,10 +260,21 @@ export default function Members() {
           <h1 className="mt-1 text-2xl font-bold text-gray-900 dark:text-gray-100">Members</h1>
           <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">Manage gym members, memberships and member activities.</p>
         </div>
-        <Link to="/members/new" className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-primary-700">
-          <Plus className="h-4 w-4" /> Add member
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={exportCsv} disabled={loading || !total || exporting || sharing} className="inline-flex items-center justify-center gap-2 rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700">
+            <Download className="h-4 w-4" />{exporting ? 'Downloading…' : 'Download CSV'}
+          </button>
+          <button type="button" onClick={shareCsv} disabled={loading || !total || exporting || sharing} className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary-600 px-3 py-2.5 text-sm font-semibold text-white hover:bg-primary-700 disabled:cursor-not-allowed disabled:opacity-50">
+            <Share2 className="h-4 w-4" />{sharing ? 'Preparing…' : 'Share CSV'}
+          </button>
+          {canManageMembers && <Link to="/members/new" className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-primary-700">
+            <Plus className="h-4 w-4" /> Add member
+          </Link>}
+        </div>
       </div>
+
+      {exportError && <p role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">{exportError}</p>}
+      {exportNotice && <p role="status" className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300">{exportNotice}</p>}
 
       <div className="mb-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Total members" value={stats.totalMembers} loading={loading && !stats.totalMembers} tint="bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300" />
@@ -166,6 +300,8 @@ export default function Members() {
             <select aria-label="Sort members" value={`${filters.sortBy}:${filters.sortOrder}`} onChange={event => {
               const [sortBy, sortOrder] = event.target.value.split(':');
               setPage(1);
+              setExportError('');
+              setExportNotice('');
               setFilters(current => ({ ...current, sortBy, sortOrder }));
             }} className="w-full bg-transparent py-2.5 text-sm outline-none dark:text-gray-100">
               <option value="joiningDate:desc">Newest joining date</option><option value="joiningDate:asc">Oldest joining date</option><option value="name:asc">Name A–Z</option><option value="name:desc">Name Z–A</option>
@@ -195,7 +331,7 @@ export default function Members() {
             </thead>
             <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
               {loading ? Array.from({ length: 5 }, (_, index) => <tr key={index}><td colSpan="9" className="px-4 py-4"><div className="h-7 animate-pulse rounded-lg bg-gray-100 dark:bg-gray-700" /></td></tr>) :
-                members.length === 0 ? <tr><td colSpan="9" className="px-5 py-14 text-center"><div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-gray-100 text-gray-400 dark:bg-gray-700"><UserRound className="h-6 w-6" /></div><p className="font-semibold text-gray-800 dark:text-gray-100">{filters.search || filters.status !== 'all' || filters.membershipPlanId ? 'No matching members' : 'No members yet'}</p><p className="mt-1 text-sm text-gray-500">{filters.search || filters.status !== 'all' || filters.membershipPlanId ? 'Try adjusting your search or filters.' : 'Add your first member to get started.'}</p>{!filters.search && filters.status === 'all' && !filters.membershipPlanId && <Link to="/members/new" className="mt-4 inline-flex items-center gap-2 rounded-xl bg-primary-600 px-4 py-2 text-sm font-semibold text-white"><Plus className="h-4 w-4" />Add member</Link>}</td></tr> :
+                members.length === 0 ? <tr><td colSpan="9" className="px-5 py-14 text-center"><div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-gray-100 text-gray-400 dark:bg-gray-700"><UserRound className="h-6 w-6" /></div><p className="font-semibold text-gray-800 dark:text-gray-100">{filters.search || filters.status !== 'all' || filters.membershipPlanId ? 'No matching members' : 'No members yet'}</p><p className="mt-1 text-sm text-gray-500">{filters.search || filters.status !== 'all' || filters.membershipPlanId ? 'Try adjusting your search or filters.' : canManageMembers ? 'Add your first member to get started.' : 'Assigned members will appear here.'}</p>{canManageMembers && !filters.search && filters.status === 'all' && !filters.membershipPlanId && <Link to="/members/new" className="mt-4 inline-flex items-center gap-2 rounded-xl bg-primary-600 px-4 py-2 text-sm font-semibold text-white"><Plus className="h-4 w-4" />Add member</Link>}</td></tr> :
                   members.map(member => (
                     <tr key={member.id} className="text-sm text-gray-700 dark:text-gray-200">
                       <td className="whitespace-nowrap px-4 py-4 font-mono text-xs font-semibold text-primary-700 dark:text-primary-300">{member.memberCode}</td>
@@ -205,9 +341,9 @@ export default function Members() {
                       <td className="whitespace-nowrap px-4 py-4 text-right">
                         <div className="flex justify-end gap-1">
                           <Link to={`/members/${member.id}`} aria-label={`View ${member.name}`} title="View details" className="rounded-lg p-2 text-gray-500 hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-gray-700"><Eye className="h-4 w-4" /></Link>
-                          <Link to={`/members/${member.id}/edit`} aria-label={`Edit ${member.name}`} title="Edit member" className="rounded-lg p-2 text-gray-500 hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-gray-700"><Pencil className="h-4 w-4" /></Link>
-                          <Link to={`/members/${member.id}/renew`} aria-label={`Renew ${member.name}`} title="Renew membership" className="rounded-lg p-2 text-gray-500 hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-gray-700"><CalendarDays className="h-4 w-4" /></Link>
-                          {member.status !== 'expired' && <button disabled={busyMember === member.id} onClick={() => updateStatus(member)} aria-label={`${member.status === 'active' ? 'Suspend' : 'Activate'} ${member.name}`} title={member.status === 'active' ? 'Suspend member' : 'Activate member'} className="rounded-lg p-2 text-gray-500 hover:bg-amber-50 hover:text-amber-700 disabled:opacity-50 dark:hover:bg-gray-700">{member.status === 'active' ? <ShieldOff className="h-4 w-4" /> : <ShieldCheck className="h-4 w-4" />}</button>}
+                          {canManageMembers && <Link to={`/members/${member.id}/edit`} aria-label={`Edit ${member.name}`} title="Edit member" className="rounded-lg p-2 text-gray-500 hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-gray-700"><Pencil className="h-4 w-4" /></Link>}
+                          {canManageMembers && <Link to={`/members/${member.id}/renew`} aria-label={`Renew ${member.name}`} title="Renew membership" className="rounded-lg p-2 text-gray-500 hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-gray-700"><CalendarDays className="h-4 w-4" /></Link>}
+                          {canManageMembers && member.status !== 'expired' && <button disabled={busyMember === member.id} onClick={() => updateStatus(member)} aria-label={`${member.status === 'active' ? 'Suspend' : 'Activate'} ${member.name}`} title={member.status === 'active' ? 'Suspend member' : 'Activate member'} className="rounded-lg p-2 text-gray-500 hover:bg-amber-50 hover:text-amber-700 disabled:opacity-50 dark:hover:bg-gray-700">{member.status === 'active' ? <ShieldOff className="h-4 w-4" /> : <ShieldCheck className="h-4 w-4" />}</button>}
                           <button disabled={busyMember === member.id} onClick={() => archiveMember(member)} aria-label={`Archive ${member.name}`} title="Archive member" className="rounded-lg p-2 text-gray-500 hover:bg-red-50 hover:text-red-600 disabled:opacity-50 dark:hover:bg-gray-700"><Trash2 className="h-4 w-4" /></button>
                         </div>
                       </td>

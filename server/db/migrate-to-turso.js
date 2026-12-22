@@ -1,12 +1,12 @@
 /**
- * migrate-to-turso.js — One-time migration: local rasoi.db → Turso cloud
+ * migrate-to-turso.js — One-time migration: local gym-manager.db → Turso cloud
  *
  * Usage:
  *   node server/db/migrate-to-turso.js
  *
  * Requires:
  *   - TURSO_DATABASE_URL and TURSO_AUTH_TOKEN set in server/.env
- *   - server/data/rasoi.db to exist (local SQLite file)
+ *   - local-data/gym-manager.db to exist (local SQLite file)
  */
 
 const path = require('path');
@@ -16,10 +16,12 @@ const { createClient } = require('@libsql/client');
 
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
-const LOCAL_DB = path.resolve(__dirname, '..', process.env.DB_PATH || 'data/rasoi.db');
+const LOCAL_DB = process.env.DB_PATH
+  ? path.resolve(__dirname, '..', process.env.DB_PATH)
+  : path.resolve(__dirname, '..', '..', 'local-data', 'gym-manager.db');
 
 if (!fs.existsSync(LOCAL_DB)) {
-  console.error('❌ Local rasoi.db not found at:', LOCAL_DB);
+  console.error('❌ Local gym-manager.db not found at:', LOCAL_DB);
   process.exit(1);
 }
 
@@ -35,7 +37,7 @@ const turso  = createClient({
 });
 
 async function migrate() {
-  console.log('🚀 Starting migration: rasoi.db → Turso...\n');
+  console.log('🚀 Starting migration: gym-manager.db → Turso...\n');
 
   // ── Customers ──────────────────────────────────────────────────────────────
   const customers = (await local.execute('SELECT * FROM customers')).rows;

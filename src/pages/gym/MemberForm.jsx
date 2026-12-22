@@ -16,7 +16,7 @@ const profileSchema = z.object({
   name: z.string().trim().min(1, 'Full name is required').max(120, 'Name must be 120 characters or fewer'),
   phone: z.string().trim().regex(/^\+?[\d ()-]{7,20}$/, 'Enter a valid mobile number'),
   email: z.string().trim().refine(value => !value || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value), 'Enter a valid email address'),
-  profilePhoto: z.string().refine(value => !value || /^https:\/\/\S+$/i.test(value), 'Use a secure HTTPS image URL').max(2048, 'Image URL is too long'),
+  trainerId: z.string(),
   gender: z.enum(['', 'male', 'female', 'other', 'prefer_not_to_say']),
   dateOfBirth: z.string().refine(value => !value || isValidDate(value), 'Enter a valid date of birth'),
   address: z.string().max(2000, 'Address is too long'),
@@ -43,7 +43,7 @@ const initialValues = () => ({
   name: '',
   phone: '',
   email: '',
-  profilePhoto: '',
+  trainerId: '',
   gender: '',
   dateOfBirth: '',
   address: '',
@@ -76,6 +76,7 @@ export default function MemberForm() {
   const editing = Boolean(id);
   const navigate = useNavigate();
   const [plans, setPlans] = useState([]);
+  const [trainers, setTrainers] = useState([]);
   const [loading, setLoading] = useState(editing);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -89,7 +90,9 @@ export default function MemberForm() {
   } = useForm({   resolver: zodResolver(editing ? profileSchema : createSchema), defaultValues: initialValues() });
   const planId = useWatch({ control, name: 'membershipPlanId' });
   const startDate = useWatch({ control, name: 'startDate' });
+  const trainerId = useWatch({ control, name: 'trainerId' });
   const selectedPlan = useMemo(() => plans.find(plan => plan.id === planId), [plans, planId]);
+  const availableTrainers = trainers.filter(trainer => String(trainer.status || '').toLowerCase() === 'active' || trainer.id === trainerId);
 
   useEffect(() => {
     let active = true;
@@ -97,12 +100,14 @@ export default function MemberForm() {
       setLoading(true);
       setError('');
       try {
-        const [planRows, profile] = await Promise.all([
+        const [planRows, trainerRows, profile] = await Promise.all([
           apiGetGymResource('plans'),
+          apiGetGymResource('trainers'),
           editing ? apiGetGymMember(id) : Promise.resolve(null),
         ]);
         if (!active) return;
         setPlans(planRows);
+        setTrainers(trainerRows);
         if (profile) {
           reset({
             ...initialValues(),
@@ -169,7 +174,7 @@ export default function MemberForm() {
             <Field label="Email" name="email" register={register} errors={errors} type="email" autoComplete="email" />
             <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Gender<select {...register('gender')} className={inputClass}><option value="">Not specified</option><option value="female">Female</option><option value="male">Male</option><option value="other">Other</option><option value="prefer_not_to_say">Prefer not to say</option></select></label>
             <Field label="Date of birth" name="dateOfBirth" register={register} errors={errors} type="date" />
-            <Field label="Profile photo URL (HTTPS)" name="profilePhoto" register={register} errors={errors} type="url" placeholder="https://…" />
+            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Personal trainer<select {...register('trainerId')} className={inputClass}><option value="">No personal trainer</option>{availableTrainers.map(trainer => <option key={trainer.id} value={trainer.id}>{trainer.name}{String(trainer.status || '').toLowerCase() !== 'active' ? ' (inactive)' : ''}</option>)}</select></label>
             <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 sm:col-span-2">Address<textarea rows="2" {...register('address')} className={inputClass} />{errors.address && <span className="mt-1 block text-xs text-rose-600">{errors.address.message}</span>}</label>
           </div>
         </div>
