@@ -6,7 +6,7 @@
  *  - Multi-field filters: status, plan, serviceType
  *  - Sort by any field (asc/desc)
  *  - Pagination
- *  - Loading & error states
+ *  - Loading & error states 
  *
  * Cloud-migration note:
  *   When you move to Supabase/Firebase, only the `loadPage` function body
@@ -14,7 +14,7 @@
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { queryCustomers } from '../lib/store';
-
+ 
 export const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 
 export function useCustomers(initialPageSize = 20) {
