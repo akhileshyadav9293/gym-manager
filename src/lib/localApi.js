@@ -183,7 +183,14 @@ export function localGetGymMembers(params = {}) {
       .some(value => String(value || '').toLowerCase().includes(search)));
   }
   if (params.status && params.status !== 'all') records = records.filter(record => record.status === params.status);
-  return Promise.resolve(paginated(records, params));
+  const page = Math.max(1, Number(params.page) || 1);
+  const pageSize = Math.max(1, Number(params.pageSize) || 10);
+  const start = (page - 1) * pageSize;
+  return Promise.resolve({
+    items: records.slice(start, start + pageSize),
+    total: records.length,
+    totalPages: Math.ceil(records.length / pageSize),
+  });
 }
 
 export function localGetGymMemberStats() {
@@ -197,7 +204,14 @@ export function localGetGymMemberStats() {
 }
 
 export function localGetGymMember(recordId) {
-  return Promise.resolve(item('members', recordId));
+  const state = loadState();
+  const member = item('members', recordId);
+  if (!member) return Promise.resolve(null);
+  const memberships = (state.subscriptions || []).filter(record => record.memberId === recordId);
+  const payments = (state.membershipPayments || []).filter(record => record.memberId === recordId);
+  const attendance = (state.attendance || []).filter(record => record.memberId === recordId);
+  const audit = (state.memberAudit || []).filter(record => record.memberId === recordId);
+  return Promise.resolve({ member, memberships, payments, attendance, audit });
 }
 
 export function localCreateGymMember(data) {
@@ -237,16 +251,67 @@ export function localGetMembershipPlans(params = {}) {
     const search = String(params.search).toLowerCase();
     records = records.filter(record => String(record.name || '').toLowerCase().includes(search));
   }
-  return Promise.resolve(paginated(records, params));
+  const page = Math.max(1, Number(params.page) || 1);
+  const pageSize = Math.max(1, Number(params.pageSize) || 10);
+  const start = (page - 1) * pageSize;
+  return Promise.resolve({
+    items: records.slice(start, start + pageSize),
+    total: records.length,
+    page,
+    pageSize,
+    totalPages: Math.ceil(records.length / pageSize),
+  });
 }
 
 export function localGetMembershipPlanStats() {
   const records = loadState().membershipPlans || [];
-  return Promise.resolve({ totalPlans: records.length, activePlans: records.filter(record => record.active).length });
+  const activePlans = records.filter(record => record.active && !record.deletedAt).length;
+  return Promise.resolve({
+    totalPlans: records.filter(record => !record.deletedAt).length,
+    activePlans,
+    inactivePlans: records.filter(record => !record.active && !record.deletedAt).length,
+    membersWithActiveSubscriptions: (loadState().subscriptions || []).filter(record => record.status === 'active').length,
+  });
 }
 
 export function localGetMembershipPlan(recordId) {
-  return Promise.resolve(item('membershipPlans', recordId));
+  const plan = item('membershipPlans', recordId);
+  if (!plan) return Promise.resolve(null);
+  const subscriptions = (loadState().subscriptions || []).filter(record => record.membershipPlanId === recordId);
+  const assignedMembers = subscriptions.map(subscription => {
+    const member = item('members', subscription.memberId);
+    return member ? { ...member, subscription } : null;
+  }).filter(Boolean);
+  const subscriptionHistory = subscriptions.map(subscription => {
+    const member = item('members', subscription.memberId) || {};
+    return {
+      ...subscription,
+      memberName: member.name || 'Unknown member',
+      memberCode: member.memberCode || '',
+    };
+  });
+  const basePrice = Number(plan.basePrice ?? plan.price ?? 0);
+  const discountValue = Number(plan.discountValue || 0);
+  const discount = plan.discountType === 'percentage' ? basePrice * discountValue / 100 : discountValue;
+  const finalPrice = Math.max(0, basePrice - discount);
+  const taxRate = Number(plan.taxRate || 0);
+  const taxAmount = plan.taxInclusive ? 0 : finalPrice * taxRate / 100;
+  return Promise.resolve({
+    plan,
+    pricing: {
+      baseAmount: basePrice,
+      basePrice,
+      discountAmount: discount,
+      discount,
+      finalAmount: finalPrice + taxAmount,
+      finalPrice,
+      taxRate,
+      taxAmount,
+      taxInclusive: Boolean(plan.taxInclusive),
+    },
+    assignedMembers: assignedMembers.length,
+    subscriptionHistory,
+  });
 }
 
 export function localCreateMembershipPlan(data) {
@@ -311,7 +376,25 @@ export function localGetExpiringMemberships() {
 }
 
 export function localGetMembershipBillingDues() {
-  return Promise.resolve(clone(loadState().subscriptions || []).filter(record => record.status === 'active'));
+  const state = loadState();
+  const membersById = new Map((state.members || []).map(member => [member.id, member]));
+  const items = clone(state.subscriptions || []).filter(record => record.status === 'active').map(record => {
+    const member = membersById.get(record.memberId) || {};
+    const billedAmount = Number(record.finalAmount ?? record.amount ?? 0);
+    const paidAmount = Number(record.paidAmount || 0);
+    return {
+      ...record,
+      memberId: record.memberId,
+      memberName: member.name || 'Unknown member',
+      memberCode: member.memberCode || '',
+      memberPhone: member.phone || '',
+      membershipPlanName: record.membershipPlanName || '',
+      billedAmount,
+      paidAmount,
+      balance: Math.max(0, billedAmount - paidAmount),
+    };
+  });
+  return Promise.resolve({ items, currency: 'INR' });
 }
 
 export function localGetDietPlans() {
@@ -363,16 +446,59 @@ export function localGetAttendanceStats(date) {
 export function localGetTodayAttendance(params = {}) {
   const today = new Date().toISOString().slice(0, 10);
   const records = (loadState().attendance || []).filter(record => String(record.date || '').startsWith(today));
-  return Promise.resolve(paginated(records, params));
+  const page = Math.max(1, Number(params.page) || 1);
+  const pageSize = Math.max(1, Number(params.pageSize) || 10);
+  const start = (page - 1) * pageSize;
+  return Promise.resolve({
+    items: records.slice(start, start + pageSize),
+    total: records.length,
+    page,
+    pageSize,
+    totalPages: Math.ceil(records.length / pageSize),
+  });
 }
 
 export function localGetAttendanceHistory(params = {}) {
-  return Promise.resolve(paginated(loadState().attendance || [], params));
+  const records = loadState().attendance || [];
+  const page = Math.max(1, Number(params.page) || 1);
+  const pageSize = Math.max(1, Number(params.pageSize) || 25);
+  const start = (page - 1) * pageSize;
+  return Promise.resolve({
+    items: records.slice(start, start + pageSize),
+    total: records.length,
+    page,
+    pageSize,
+    totalPages: Math.ceil(records.length / pageSize),
+  });
 }
 
 export function localGetAttendanceReports(params = {}) {
   const records = loadState().attendance || [];
-  return Promise.resolve({ summary: { totalCheckIns: records.length }, records });
+  const daily = new Map();
+  records.forEach(record => {
+    const date = String(record.date || '').slice(0, 10);
+    daily.set(date, (daily.get(date) || 0) + 1);
+  });
+  const dailyVisits = [...daily.entries()].map(([date, visits]) => ({ date, visits }));
+  const peakHours = [];
+  const hourCounts = new Map();
+  records.forEach(record => {
+    const hour = new Date(record.date).getHours();
+    hourCounts.set(hour, (hourCounts.get(hour) || 0) + 1);
+  });
+  hourCounts.forEach((visits, hour) => peakHours.push({ hour, visits }));
+  peakHours.sort((left, right) => right.visits - left.visits);
+  return Promise.resolve({
+    totalVisits: records.length,
+    averageDailyVisits: dailyVisits.length ? records.length / dailyVisits.length : 0,
+    peakHours,
+    dailyVisits,
+    mostFrequentVisitors: [],
+    lowAttendance: [],
+    notVisitedRecently: [],
+    from: params.from || '',
+    to: params.to || '',
+  });
 }
 
 export function localGetMemberAttendance(memberId) {
@@ -430,7 +556,13 @@ export function localGetStaff() {
 }
 
 export function localGetStaffRoles() {
-  return Promise.resolve(['Owner/Admin', 'Manager', 'Front Desk', 'Trainer', 'Accountant']);
+  return Promise.resolve([
+    { name: 'Owner/Admin', suggestedAccess: ['Dashboard', 'Members', 'Attendance', 'Plans', 'Billing', 'Payments', 'Expenses', 'Reports', 'Staff'] },
+    { name: 'Manager', suggestedAccess: ['Members', 'Attendance', 'Plans', 'Billing', 'Payments', 'Reports', 'Staff'] },
+    { name: 'Front Desk', suggestedAccess: ['Members', 'Attendance', 'Plans', 'Billing', 'Payments'] },
+    { name: 'Trainer', suggestedAccess: ['Assigned members', 'Attendance', 'Diet plans', 'Assigned classes'] },
+    { name: 'Accountant', suggestedAccess: ['Billing', 'Payments', 'Expenses', 'Payroll', 'Reports'] },
+  ]);
 }
 
 export function localSeedRoleDemoAccounts() {

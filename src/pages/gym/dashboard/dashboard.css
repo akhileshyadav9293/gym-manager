@@ -14,13 +14,13 @@
 }
 
 .dark .dashboard-page {
-  --dashboard-bg: #0f172a;
-  --dashboard-surface: #172235;
-  --dashboard-surface-muted: #1e293b;
-  --dashboard-border: #334155;
+  --dashboard-bg: #141414;
+  --dashboard-surface: #202020;
+  --dashboard-surface-muted: #2a2a2a;
+  --dashboard-border: #303030;
   --dashboard-text: #f8fafc;
-  --dashboard-muted: #94a3b8;
-  --dashboard-grid: #334155;
+  --dashboard-muted: #a3a3a3;
+  --dashboard-grid: #303030;
 }
 
 .dashboard-card {
@@ -42,8 +42,8 @@
 }
 
 .dark .dashboard-card-interactive:hover {
-  border-color: #3b82f6;
-  box-shadow: 0 12px 28px rgb(2 6 23 / 28%);
+  border-color: #ff7133;
+  box-shadow: 0 12px 28px rgb(0 0 0 / 28%);
 }
 
 .dashboard-control {
@@ -55,7 +55,7 @@
 }
 
 .dashboard-control:focus-visible {
-  outline: 2px solid #2563eb;
+  outline: 2px solid #ff7133;
   outline-offset: 2px;
 }
 

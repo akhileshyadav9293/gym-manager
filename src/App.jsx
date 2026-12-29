@@ -39,6 +39,7 @@ function App() {
   useEffect(() => {
     setIsAuthenticated(Boolean(localStorage.getItem('auth_token')));
     setLoading(false);
+    document.documentElement.classList.add('dark');
 
     import('./lib/themeStore').then(({ getThemeConfig }) => {
       getThemeConfig().then(config => {

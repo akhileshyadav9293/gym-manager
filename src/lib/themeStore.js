@@ -6,7 +6,7 @@ export const themeStore = localforage.createInstance({
 
 export const getThemeConfig = async () => {
   const config = await themeStore.getItem('theme_config');
-  return config || { mode: 'light' };
+  return config || { mode: 'dark' };
 };
 
 export const saveThemeConfig = async (config) => {

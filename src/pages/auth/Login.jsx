@@ -135,14 +135,14 @@ export default function Login({ onLogin }) {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-orange-50 via-amber-50 to-primary-100 dark:from-gray-950 dark:via-gray-900 dark:to-gray-950 flex flex-col justify-center items-center p-4 transition-colors">
-      <div className="max-w-md w-full bg-white dark:bg-gray-800 rounded-3xl shadow-2xl p-7 sm:p-9 border border-gray-100 dark:border-gray-700/80 flex flex-col items-center relative overflow-hidden">
+    <div className="min-h-screen bg-[var(--fitgm-bg)] flex flex-col justify-center items-center p-4 transition-colors">
+    <div className="max-w-md w-full bg-[var(--fitgm-card)] rounded-3xl shadow-2xl p-7 sm:p-9 border border-[var(--fitgm-border)] flex flex-col items-center relative overflow-hidden">
 
         {/* Top Decorative Glow */}
         <div className="absolute -top-16 left-1/2 -translate-x-1/2 w-48 h-48 bg-primary-500/10 rounded-full blur-2xl pointer-events-none" />
 
         {/* Brand Icon */}
-        <div className="w-18 h-18 bg-gradient-to-tr from-primary-600 via-orange-500 to-amber-400 rounded-2xl flex items-center justify-center mb-5 shadow-lg shadow-primary-500/30 ring-4 ring-primary-100 dark:ring-primary-950/60">
+        <div className="w-18 h-18 bg-primary-500 rounded-2xl flex items-center justify-center mb-5 shadow-lg shadow-primary-500/20 ring-4 ring-primary-950/60">
           {isSetup ? (
             <Unlock className="w-9 h-9 text-white" />
           ) : (

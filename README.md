@@ -5,9 +5,8 @@ FitGM is a gym membership and operations manager for members, plans, attendance,
 ## Run locally
 
 1. Install frontend dependencies with `npm install`.
-2. Install backend dependencies with `cd server`, `npm install`, then return to the project root.
-3. Run `npm run dev` or `npm run dev:frontend` to start/reuse the local API and Vite frontend, then open the Vite URL. If the API already running contains older server code, the dev runner will ask you to stop it and start `npm run dev` again.
-   Use `npm run server` for an API-only process, or `npm run dev:frontend-only` only when the API is already running separately.
+2. Run `npm run dev` or `npm run dev:frontend`; it starts only the frontend.
+3. Open the Vite URL shown in the terminal. The app stores its data in browser localStorage and does not require the backend.
 
 ## Local data
 

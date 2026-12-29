@@ -102,7 +102,7 @@ function NavLink({ to, label, icon: Icon, onClick, exact = false }) {
       onClick={onClick}
       className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-colors ${
         active
-          ? 'bg-primary-600 font-semibold text-white shadow-sm'
+          ? 'bg-[var(--fitgm-accent-soft)] font-semibold text-[var(--fitgm-accent)] shadow-sm'
           : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700/60'
       }`}
     >
@@ -181,12 +181,12 @@ export default function Layout() {
     }).filter(Boolean);
 
   return (
-    <div className="flex min-h-screen bg-slate-50 transition-colors dark:bg-gym-950">
+    <div className="flex min-h-screen bg-[var(--fitgm-bg)] transition-colors">
       {sidebarOpen && <button aria-label="Close navigation" className="fixed inset-0 z-40 bg-black/50 md:hidden" onClick={() => setSidebarOpen(false)} />}
-      <aside className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-slate-200 bg-white transition-transform dark:border-gym-700 dark:bg-gym-900 md:sticky md:top-0 md:h-screen md:self-start md:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
-        <div className="flex items-center justify-between border-b border-gray-100 p-5 dark:border-gym-700">
+      <aside className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-[var(--fitgm-border)] bg-[var(--fitgm-sidebar)] transition-transform md:sticky md:top-0 md:h-screen md:self-start md:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+        <div className="flex items-center justify-between border-b border-[var(--fitgm-border)] p-5">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary-600 text-white shadow-sm"><Dumbbell className="h-6 w-6" /></div>
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--fitgm-accent)] text-[#141414] shadow-sm"><Dumbbell className="h-6 w-6" /></div>
             <div><h1 className="font-bold text-gray-900 dark:text-gray-100">FitGM</h1><p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Membership &amp; operations</p></div>
           </div>
           <button onClick={() => setSidebarOpen(false)} aria-label="Close menu" className="rounded-lg p-1 text-gray-500 hover:bg-gray-100 dark:hover:bg-gym-700 md:hidden"><X className="h-5 w-5" /></button>
@@ -204,7 +204,7 @@ export default function Layout() {
             );
             if (!visibleItems.length) return null;
             return <div key={section.label}>
-              <button onClick={() => setOpenSections(current => ({ ...current, [section.label]: !current[section.label] }))} className="flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gym-800/60">
+              <button onClick={() => setOpenSections(current => ({ ...current, [section.label]: !current[section.label] }))} className="flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-semibold text-[var(--fitgm-text-secondary)] hover:bg-[var(--fitgm-elevated)] hover:text-[var(--fitgm-text)]">
                 <span className="flex items-center gap-3"><section.icon className="h-4.5 w-4.5 text-primary-600" />{section.label}</span>
                 <ChevronDown className={`h-4 w-4 transition-transform ${openSections[section.label] ? 'rotate-180' : ''}`} />
               </button>
@@ -213,13 +213,13 @@ export default function Layout() {
           })}
         </nav>
 
-        <div className="border-t border-gray-100 p-4 dark:border-gym-700">
-          <button onClick={logout} className="flex w-full items-center justify-center gap-2 rounded-xl bg-gray-100 px-4 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-200 dark:bg-gym-800 dark:text-gray-200 dark:hover:bg-gym-700"><LogOut className="h-4 w-4" />Log out</button>
+        <div className="border-t border-[var(--fitgm-border)] p-4">
+          <button onClick={logout} className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--fitgm-elevated)] px-4 py-2.5 text-sm font-semibold text-[var(--fitgm-text-secondary)] hover:bg-[var(--fitgm-secondary)] hover:text-[var(--fitgm-text)]"><LogOut className="h-4 w-4" />Log out</button>
         </div>
       </aside>
 
       <main className="flex min-h-screen min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-slate-200 bg-white/90 px-4 py-3 backdrop-blur dark:border-gym-700 dark:bg-gym-900/90 sm:px-7">
+        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-[var(--fitgm-border)] bg-[var(--fitgm-header)]/95 px-4 py-3 backdrop-blur sm:px-7">
           <div className="flex min-w-0 items-center gap-3">
             <button onClick={() => setSidebarOpen(true)} aria-label="Open menu" className="rounded-xl p-2 text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700 md:hidden"><Menu className="h-5 w-5" /></button>
             <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 truncate text-sm">
