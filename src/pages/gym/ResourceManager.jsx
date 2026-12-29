@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import ConfirmDialog from '../../components/ConfirmDialog';
 import {
   apiAddGymResource,
   apiDeleteGymResource,
@@ -90,6 +91,8 @@ export default function ResourceManager({ resource }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
 
   const loadRecords = async () => {
     setLoading(true);
@@ -152,13 +155,21 @@ export default function ResourceManager({ resource }) {
   };
 
   const handleDelete = async (record) => {
-    if (!confirm(`Delete this ${config.singular}?`)) return;
+    setDeleteTarget(record);
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
     setError('');
     try {
-      await apiDeleteGymResource(resource, record.id);
+      await apiDeleteGymResource(resource, deleteTarget.id);
+      setDeleteTarget(null);
       await loadRecords();
     } catch (err) {
       setError(err.message || `Could not delete ${config.singular}.`);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -220,8 +231,8 @@ export default function ResourceManager({ resource }) {
       </div>
 
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-950/50 p-4" onMouseDown={event => { if (event.target === event.currentTarget) setModalOpen(false); }}>
-          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl dark:bg-gray-800">
+        <div className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto bg-gray-950/70 p-3 backdrop-blur-sm sm:p-4" onMouseDown={event => { if (event.target === event.currentTarget) setModalOpen(false); }}>
+          <div className="my-auto max-h-[calc(100vh-1.5rem)] w-full max-w-xl overflow-y-auto rounded-2xl bg-[var(--fitgm-elevated)] p-4 shadow-2xl sm:max-h-[90vh] sm:p-6">
             <div className="mb-5 flex items-center justify-between">
               <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100">{editing ? 'Edit' : 'Add'} {config.singular}</h2>
               <button onClick={() => setModalOpen(false)} aria-label="Close dialog" className="rounded-lg p-2 text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-700"><X className="h-4 w-4" /></button>
@@ -252,6 +263,7 @@ export default function ResourceManager({ resource }) {
                         ) : (
                           <input type={field.type || 'text'} min={field.type === 'number' ? '0' : undefined} required={field.required} placeholder={field.placeholder} value={form[field.name] ?? ''} onChange={event => setForm({ ...form, [field.name]: event.target.value })} className={inputClass} />
                         )}
+
                       </>
                     )}
                   </label>
@@ -266,6 +278,14 @@ export default function ResourceManager({ resource }) {
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={`Delete ${config.singular}?`}
+        message={`Delete "${deleteTarget?.name || 'this record'}"? This action cannot be undone.`}
+        busy={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={confirmDelete}
+      />
     </section>
   );
 }

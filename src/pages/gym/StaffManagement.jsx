@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
+import ConfirmDialog from '../../components/ConfirmDialog';
 import { localDate } from '../../lib/dates';
 import {
   apiCheckInStaff,
@@ -73,6 +74,8 @@ export default function StaffManagement() {
   const [credentialDelivery, setCredentialDelivery] = useState(null);
   const [demoCredentialDialog, setDemoCredentialDialog] = useState(false);
   const [demoCredentials, setDemoCredentials] = useState([]);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
   const [staffForm, setStaffForm] = useState(emptyStaff);
   const [attendanceStaffId, setAttendanceStaffId] = useState(() =>
     localStorage.getItem('app_role') === 'Trainer' ? localStorage.getItem('app_staff_id') || '' : ''
@@ -310,11 +313,17 @@ export default function StaffManagement() {
   };
 
   const deleteStaff = person => {
-    const confirmed = window.confirm(
-      `Permanently delete ${person.name} (${person.role})? This also deletes their attendance, leave, shift, and payroll history.`,
-    );
-    if (confirmed) {
-      runAction(() => apiDeleteStaff(person.id), `${person.name} and their staff records were deleted.`);
+    setDeleteTarget(person);
+  };
+
+  const confirmDeleteStaff = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await runAction(() => apiDeleteStaff(deleteTarget.id), `${deleteTarget.name} and their staff records were deleted.`);
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -489,6 +498,15 @@ export default function StaffManagement() {
           <div className="mt-5 flex justify-end"><button type="button" onClick={() => { setDemoCredentialDialog(false); setDemoCredentials([]); }} className="rounded-xl bg-primary-600 px-4 py-2 text-sm font-semibold text-white hover:bg-primary-700">Done</button></div>
         </div>
       </div>}
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={`Delete ${deleteTarget?.name || 'staff member'}?`}
+        message={`Permanently delete ${deleteTarget?.name || 'this staff member'} (${deleteTarget?.role || 'staff'})? Their attendance, leave, shift, and payroll history will also be deleted.`}
+        busy={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={confirmDeleteStaff}
+      />
     </section>
   );
 }

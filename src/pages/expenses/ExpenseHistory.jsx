@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Calendar, Download, Edit3, IndianRupee, Search, Trash2, Wallet, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { deleteExpense, getExpenses, updateExpense } from '../../lib/store';
+import ConfirmDialog from '../../components/ConfirmDialog';
 
 const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const quarters = ['Q1 (Jan-Mar)', 'Q2 (Apr-Jun)', 'Q3 (Jul-Sep)', 'Q4 (Oct-Dec)'];
@@ -40,6 +41,8 @@ export default function ExpenseHistory() {
   const [selectedYear, setSelectedYear] = useState(now.getFullYear());
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
 
   const loadData = useCallback(async () => {
     try {
@@ -100,15 +103,23 @@ export default function ExpenseHistory() {
   }, {});
 
   const handleDelete = async expense => {
-    if (!window.confirm(`Delete the expense "${expense.description || expense.category}"? This cannot be undone.`)) return;
+    setDeleteTarget(expense);
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
     setError('');
     setNotice('');
     try {
-      await deleteExpense(expense.id);
-      setExpenses(current => current.filter(item => item.id !== expense.id));
+      await deleteExpense(deleteTarget.id);
+      setExpenses(current => current.filter(item => item.id !== deleteTarget.id));
+      setDeleteTarget(null);
       setNotice('Expense deleted.');
     } catch (err) {
       setError(err.message || 'Could not delete the expense.');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -218,6 +229,15 @@ export default function ExpenseHistory() {
           <div className="mt-5 flex justify-end gap-2"><button type="button" onClick={() => setEditing(null)} disabled={saving} className="rounded-xl border border-gray-200 px-4 py-2 text-sm font-semibold text-gray-600 dark:border-gray-600 dark:text-gray-300">Cancel</button><button type="submit" disabled={saving} className="rounded-xl bg-primary-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{saving ? 'Saving…' : 'Save changes'}</button></div>
         </form>
       </div>}
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete expense?"
+        message={`Delete "${deleteTarget?.description || deleteTarget?.category || 'this expense'}"? This action cannot be undone.`}
+        busy={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={confirmDelete}
+      />
     </section>
   );
 }
