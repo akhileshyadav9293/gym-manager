@@ -1,4 +1,4 @@
-import seedState from '../../local-data/gym-management.json';
+import seedState from '../data/gym-management.seed.json';
 
 const STORAGE_KEY = 'fitgm-local-state';
 const AUTH_KEY = 'fitgm-local-auth';

@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "members": [],
+  "membershipPlans": [],
+  "dietPlans": [],
+  "memberDietPlans": [],
+  "trainers": [],
+  "staff": [],
+  "staffAttendance": [],
+  "staffLeaveRequests": [],
+  "staffPayroll": [],
+  "staffShifts": [],
+  "classes": [],
+  "equipment": [],
+  "attendance": [],
+  "subscriptions": [],
+  "membershipPayments": [],
+  "membershipPaymentLinks": [],
+  "expenses": [],
+  "memberAudit": [],
+  "settings": {
+    "app_pin": "",
+    "app_username": "Admin",
+    "fast2sms_api_key": "",
+    "app_pinHash": "",
+    "app_pinSalt": ""
+  }
+}
