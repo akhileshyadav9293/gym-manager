@@ -1,8 +1,8 @@
 {
   "rewrites": [
     {
-      "source": "/api/:path*",
-      "destination": "https://gym-management.onrender.com/api/:path*"
+      "source": "/((?!assets/|gym.svg|icons.svg|banner.jpg).*)",
+      "destination": "/index.html"
     }
   ]
 }
