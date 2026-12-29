@@ -57,6 +57,82 @@
     color-scheme: dark;
   }
 
+  @keyframes fitgm-brand-pulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgb(255 113 51 / 0%); }
+    50% { box-shadow: 0 0 0 7px rgb(255 113 51 / 10%); }
+  }
+
+  @keyframes fitgm-ai-sweep {
+    0% { transform: translateX(-120%) rotate(12deg); opacity: 0; }
+    35% { opacity: .28; }
+    70% { opacity: .08; }
+    100% { transform: translateX(220%) rotate(12deg); opacity: 0; }
+  }
+
+  @keyframes fitgm-card-arrive {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  @keyframes fitgm-orbit {
+    to { transform: rotate(360deg); }
+  }
+
+  .fitgm-brand-mark {
+    position: relative;
+    isolation: isolate;
+    animation: fitgm-brand-pulse 3.6s ease-in-out infinite;
+  }
+
+  .fitgm-brand-mark::after {
+    content: "";
+    position: absolute;
+    inset: 7px;
+    z-index: -1;
+    border: 1px solid rgb(255 113 51 / 35%);
+    border-radius: 9px;
+    animation: fitgm-orbit 10s linear infinite;
+  }
+
+  .dark main > div.flex-1 > section,
+  .dark main > div.flex-1 > div {
+    animation: fitgm-card-arrive 420ms cubic-bezier(.22, 1, .36, 1) both;
+  }
+
+  .dark .dashboard-card,
+  .dark [class*="rounded-2xl"][class*="border"] {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .dark .dashboard-card::after,
+  .dark [class*="rounded-2xl"][class*="border"]::after {
+    content: "";
+    position: absolute;
+    top: -45%;
+    bottom: -45%;
+    width: 34%;
+    pointer-events: none;
+    background: linear-gradient(90deg, transparent, rgb(255 113 51 / 7%), transparent);
+    animation: fitgm-ai-sweep 12s ease-in-out infinite;
+    animation-delay: 2s;
+  }
+
+  .dark .dashboard-card-interactive {
+    will-change: transform;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .fitgm-brand-mark,
+    .fitgm-brand-mark::after,
+    .dark main > div.flex-1 > section,
+    .dark main > div.flex-1 > div,
+    .dark .dashboard-card::after,
+    .dark [class*="rounded-2xl"][class*="border"]::after {
+      animation: none !important;
+    }
+  }
+
   body {
     @apply bg-gym-950 text-gray-100 antialiased transition-colors duration-200;
     background: var(--fitgm-bg);

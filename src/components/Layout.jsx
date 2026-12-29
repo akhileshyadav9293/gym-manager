@@ -186,7 +186,7 @@ export default function Layout() {
       <aside className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-[var(--fitgm-border)] bg-[var(--fitgm-sidebar)] transition-transform md:sticky md:top-0 md:h-screen md:self-start md:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
         <div className="flex items-center justify-between border-b border-[var(--fitgm-border)] p-5">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--fitgm-accent)] text-[#141414] shadow-sm"><Dumbbell className="h-6 w-6" /></div>
+            <div className="fitgm-brand-mark flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--fitgm-accent)] text-[#141414] shadow-sm"><Dumbbell className="h-6 w-6" /></div>
             <div><h1 className="font-bold text-gray-900 dark:text-gray-100">FitGM</h1><p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Membership &amp; operations</p></div>
           </div>
           <button onClick={() => setSidebarOpen(false)} aria-label="Close menu" className="rounded-lg p-1 text-gray-500 hover:bg-gray-100 dark:hover:bg-gym-700 md:hidden"><X className="h-5 w-5" /></button>
@@ -249,7 +249,7 @@ export default function Layout() {
         </header>
 
         <div className="flex-1 p-4 sm:p-7"><Outlet /></div>
-        <footer className="border-t border-gray-200 px-4 py-4 text-center text-xs text-gray-400 dark:border-gym-800">FitGM · {new Date().getFullYear()}</footer>
+        <footer className="border-t border-gray-200 px-4 py-4 text-center text-xs text-gray-400 dark:border-gym-800">FitGM · Intelligent gym operations · {new Date().getFullYear()}</footer>
       </main>
     </div>
   );
